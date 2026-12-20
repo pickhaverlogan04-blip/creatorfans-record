@@ -239,11 +239,35 @@ jobs:
                 echo "smart trim fallback: ${OFFSET_S}s"
               fi
             fi
+            # 只要播放器画面：按 record.js 记录的 crop.json 裁掉下面的直播评论
+            VF=""
+            if [ -s out/crop.json ]; then
+              CX=$(jq -r '.x' out/crop.json); CY=$(jq -r '.y' out/crop.json); CW=$(jq -r '.w' out/crop.json); CH=$(jq -r '.h' out/crop.json)
+              BW=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 out/screen.webm | head -1)
+              BH=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 out/screen.webm | head -1)
+              if [ -n "$CX" ] && [ -n "$CY" ] && [ -n "$CW" ] && [ -n "$CH" ] && [ -n "$BW" ] && [ "$CX" -ge 0 ]; then
+                [ "$CX" -ge "$BW" ] && CX=0
+                [ "$CY" -ge "$BH" ] && CY=0
+                [ $((CX + CW)) -gt "$BW" ] && CW=$(( (BW - CX) / 2 * 2 ))
+                [ $((CY + CH)) -gt "$BH" ] && CH=$(( (BH - CY) / 2 * 2 ))
+                CW=$((CW / 2 * 2)); CH=$((CH / 2 * 2))
+                if [ "$CW" -gt 16 ] && [ "$CH" -gt 16 ]; then
+                  VF="crop=$CW:$CH:$CX:$CY,scale=720:-2"
+                  echo "crop filter: $VF (source ${BW}x${BH})"
+                fi
+              fi
+            fi
+            VFARG=""
+            [ -n "$VF" ] && VFARG="-vf $VF"
             echo "merge: trim ${OFFSET_S}s of head"
-            ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+            ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+            if [ ! -s out/recording_with_chat.mp4 ] && [ -n "$VF" ]; then
+              echo "retry merge without crop"
+              ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+            fi
             if [ ! -s out/recording_with_chat.mp4 ] && [ "$OFFSET_S" != "0" ]; then
               echo "retry merge without trim"
-              ffmpeg -y -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+              ffmpeg -y -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
             fi
           fi
           if [ -n "$AUDIO" ] && [ ! -s out/recording_with_chat.mp4 ]; then
@@ -269,6 +293,16 @@ jobs:
             rm -rf out/*
             exit 1
           fi
+          # 播放器从来没被点开声音（静音状态）→ 录出来的只是假有声，宁可不要
+          if [ -f out/sound-check.json ]; then
+            SOUNDOK=$(node -e "try{const j=JSON.parse(require('fs').readFileSync('out/sound-check.json','utf8'));console.log(j.soundOkAt>0?'yes':'no')}catch(e){console.log('no')}")
+            echo "sound-check: $SOUNDOK"
+            if [ "$SOUNDOK" != "yes" ]; then
+              echo "::error::recording was muted the whole time (player never unmuted), dropping per user requirement"
+              rm -rf out/*
+              exit 1
+            fi
+          fi
           MV=$(ffmpeg -hide_banner -i "$CAND" -af volumedetect -f null - 2>&1 | grep -o 'mean_volume: [-0-9.]*' | head -1 | grep -o '[-0-9.]*$')
           echo "checked=$CAND mean_volume=$MV"
           if [ -z "$MV" ]; then
@@ -276,7 +310,7 @@ jobs:
             rm -rf out/*
             exit 1
           fi
-          VERDICT=$(awk -v v="$MV" 'BEGIN{ if (v+0 < -80) print "silent"; else print "ok" }')
+          VERDICT=$(awk -v v="$MV" 'BEGIN{ if (v+0 < -60) print "silent"; else print "ok" }')
           echo "verdict=$VERDICT"
           if [ "$VERDICT" = "silent" ]; then
             echo "::error::recording is silent ($MV dB), dropping per user requirement"
