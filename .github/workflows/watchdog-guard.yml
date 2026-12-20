@@ -1,0 +1,33 @@
+name: creatorfans-watchdog-guard
+
+# 外部守护：watchdog 跑超过 6.5 小时还 in_progress 视为卡死 → cancel + 重启
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for stuck watchdog
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+        run: |
+          set -uo pipefail
+          REPO="$GITHUB_REPOSITORY"
+          API="https://api.github.com/repos/$REPO/actions/workflows/watchdog.yml/runs?per_page=5"
+          RESP=$(curl -sf -H "Authorization: Bearer $GH_PAT" -H "Accept: application/vnd.github+json" "$API") || { echo "fetch failed"; exit 1; }
+          NOW=$(date -u +%s)
+          echo "$RESP" | jq -r '.workflow_runs[] | "\(.id) \(.status) \(.created_at)"' | while read -r ID ST CREATED; do
+            [ "$ST" != "in_progress" ] && continue
+            START=$(date -u -d "$CREATED" +%s)
+            AGE=$(( (NOW - START) / 60 ))
+            echo "run $ID in_progress for ${AGE}min"
+            if [ "$AGE" -gt 390 ]; then
+              echo "::warning::watchdog $ID stuck for ${AGE}min, cancelling and restarting"
+              curl -sf -X POST -H "Authorization: Bearer $GH_PAT" "https://api.github.com/repos/$REPO/actions/runs/$ID/cancel" >/dev/null 2>&1 || true
+              sleep 30
+              curl -sf -X POST -H "Authorization: Bearer $GH_PAT" -H "Accept: application/vnd.github+json" -d '{"ref":"main"}' "https://api.github.com/repos/$REPO/actions/workflows/watchdog.yml/dispatches" >/dev/null || echo "::warning::restart dispatch failed"
+            fi
+          done
