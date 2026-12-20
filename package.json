@@ -1,0 +1,10 @@
+{
+  "name": "creatorfans-record",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CreatorFans 单账号自动录播（GitHub Actions）",
+  "dependencies": {
+    "playwright": "^1.49.0",
+    "libsodium-wrappers": "^0.7.15"
+  }
+}
