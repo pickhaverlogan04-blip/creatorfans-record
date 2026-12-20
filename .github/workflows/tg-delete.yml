@@ -1,0 +1,23 @@
+name: creatorfans-tg-delete
+
+# 手动删除群里一条消息（例如之前录坏/无声的视频）
+on:
+  workflow_dispatch:
+    inputs:
+      msg_id:
+        description: 'Telegram message id to delete'
+        required: true
+        default: ''
+
+jobs:
+  delete:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete Telegram message
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+          MSG_ID: ${{ github.event.inputs.msg_id }}
+        run: |
+          set -e
+          curl -sf -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/deleteMessage" -H "Content-Type: application/json" -d "{\"chat_id\":${TG_CHAT},\"message_id\":${MSG_ID}}" | jq -c '{ok,description}'
