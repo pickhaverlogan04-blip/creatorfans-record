@@ -35,8 +35,8 @@ on:
         default: '0'
 
 concurrency:
-  # 不同直播场次可并行录制（每个 live_id 一组）；同一场不会并发
-  group: creatorfans-rec-${{ github.event.inputs.live_id || github.run_id }}
+  # 每次 run 独立（不同场次/同一场都能并行）；同场重复由 watchdog 的 run-title 去重保证
+  group: creatorfans-rec-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
