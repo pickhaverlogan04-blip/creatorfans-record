@@ -35,8 +35,8 @@ on:
         default: '0'
 
 concurrency:
-  # 单账号互斥：同一时刻只跑一个录制任务
-  group: creatorfans-acct
+  # 不同直播场次可并行录制（每个 live_id 一组）；同一场不会并发
+  group: creatorfans-rec-${{ github.event.inputs.live_id || github.run_id }}
   cancel-in-progress: false
 
 jobs:
