@@ -127,7 +127,114 @@ async function cfLiveNow(uid) {
     } catch (e) { console.log('cookie sync err', e.message); }
   }
 
+  // ===== 共享登录态（并发录制用）=====
+  // 同一账号的 fans_refresh_token 只能由一处刷新，否则两个页面互相轮换 → 401。
+  // auth.json 放在私有仓库 creatorfans-state；record.js 自己抢锁刷新，并拦截页面的
+  // /auth/token/refresh 直接返回我们拿到的 access_token（页面不再直接调用刷新接口）。
+  const STATE_REPO = process.env.STATE_REPO || 'pickhaverlogan04-blip/creatorfans-state';
+  const GHT = process.env.GH_PAT || '';
+  const GH_H = { Authorization: 'Bearer ' + GHT, Accept: 'application/vnd.github+json', 'User-Agent': 'cf-record' };
+  const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function ghGet(name) {
+    if (!GHT) return null;
+    const r = await fetch(`https://api.github.com/repos/${STATE_REPO}/contents/${name}`, { headers: GH_H });
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error('ghGet ' + name + ' ' + r.status);
+    const j = await r.json();
+    let data = null; try { data = JSON.parse(Buffer.from(j.content || '', 'base64').toString('utf8')); } catch (e) {}
+    return { data, sha: j.sha };
+  }
+  async function ghPut(name, data, sha, message) {
+    const body = { message: message || ('state: ' + name), content: Buffer.from(JSON.stringify(data)).toString('base64') };
+    if (sha) body.sha = sha;
+    const r = await fetch(`https://api.github.com/repos/${STATE_REPO}/contents/${name}`, { method: 'PUT', headers: { ...GH_H, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return r.ok;
+  }
+  async function ghDel(name, sha) {
+    if (!sha) return;
+    await fetch(`https://api.github.com/repos/${STATE_REPO}/contents/${name}`, { method: 'DELETE', headers: { ...GH_H, 'Content-Type': 'application/json' }, body: JSON.stringify({ message: 'state: release ' + name, sha }) }).catch(() => {});
+  }
+  let tokenCache = null;
+  async function applyStateCookies(list) {
+    if (!Array.isArray(list) || !list.length) return;
+    cookies = list;
+    await ctx.addCookies(list.map(normalizeCookie)).catch((e) => console.log('applyStateCookies err', e.message));
+  }
+  async function ensureAccessToken() {
+    if (tokenCache && tokenCache.expires_at > Date.now() + 30000) return tokenCache;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      let lock = null;
+      try { lock = await ghGet('auth.lock'); } catch (e) { console.log('lock read err', e.message); }
+      if (lock && lock.data && Date.now() - (lock.data.at || 0) < 90000) { await sleepMs(3000); continue; }
+      let gotLock = false;
+      try { gotLock = await ghPut('auth.lock', { at: Date.now(), by: process.env.GITHUB_RUN_ID || '' }, lock ? lock.sha : null, 'state: lock'); } catch (e) {}
+      if (!gotLock) { await sleepMs(2500); continue; }
+      try {
+        const st = await ghGet('auth.json');
+        if (st && st.data && st.data.expires_at > Date.now() + 60000) {
+          tokenCache = st.data; await applyStateCookies(st.data.cookies); return tokenCache;
+        }
+        const base = (st && st.data && Array.isArray(st.data.cookies) && st.data.cookies.length) ? st.data.cookies : cookies;
+        const dev = base.find((c) => c.name === 'fans_device_id');
+        const rt = base.find((c) => c.name === 'fans_refresh_token');
+        if (!rt) throw new Error('no fans_refresh_token in state/env');
+        const r = await fetch('https://api.creatorfans.co/auth/token/refresh', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json', Accept: 'application/json', Origin: 'https://creatorfans.co', Referer: 'https://creatorfans.co/', 'User-Agent': CF_UA,
+            Cookie: (dev ? 'fans_device_id=' + dev.value + '; ' : '') + 'fans_refresh_token=' + rt.value,
+          },
+          body: '{}',
+        });
+        console.log('SELF_REFRESH', r.status);
+        if (!r.ok) {
+          const st2 = await ghGet('auth.json');
+          if (st2 && st2.data && st2.data.expires_at > Date.now() + 60000) { tokenCache = st2.data; await applyStateCookies(st2.data.cookies); return tokenCache; }
+          throw new Error('token refresh failed HTTP ' + r.status + ' ' + (await r.text()).slice(0, 120));
+        }
+        const j = await r.json();
+        const cs = base.map((c) => ({ ...c }));
+        const lines = typeof r.headers.getSetCookie === 'function' ? r.headers.getSetCookie() : [];
+        for (const line of lines) {
+          const first = line.split(';')[0]; const i = first.indexOf('='); if (i < 0) continue;
+          const nm = first.slice(0, i).trim(); const val = first.slice(i + 1).trim();
+          const ex = cs.find((c) => c.name === nm);
+          if (ex) ex.value = val; else cs.push({ name: nm, value: val, domain: 'api.creatorfans.co', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax' });
+        }
+        const expIn = Number(j.expires_in) || 900;
+        const state = { access_token: j.access_token, expires_in: expIn, expires_at: Date.now() + expIn * 1000, cookies: cs, updated_at: new Date().toISOString(), by: process.env.GITHUB_RUN_ID || '' };
+        const putOk = await ghPut('auth.json', state, st ? st.sha : null, 'state: refresh access token');
+        console.log('state auth.json written', putOk);
+        tokenCache = state; await applyStateCookies(cs);
+        return state;
+      } finally {
+        try { const l = await ghGet('auth.lock'); if (l && l.sha) await ghDel('auth.lock', l.sha); } catch (e) {}
+      }
+    }
+    console.log('ensureAccessToken: could not get lock, falling back to page refresh');
+    return null;
+  }
+
   const page = await ctx.newPage();
+  // 拦截页面的刷新请求：用共享 state 里的 token，不再让页面直接打 /auth/token/refresh
+  await page.route('**/auth/token/refresh', async (route) => {
+    try {
+      const st = await ensureAccessToken();
+      if (!st || !st.access_token) return route.continue();
+      const left = Math.max(60, Math.floor((st.expires_at - Date.now()) / 1000));
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ access_token: st.access_token, expires_in: left, creator_status: false, live_creator: false }) });
+    } catch (e) { console.log('route refresh err', e.message); try { await route.continue(); } catch (e2) {} }
+  });
+  // 页面加载前先用 state 里最新的 cookie（如果有）
+  if (GHT) {
+    try {
+      const st0 = await ghGet('auth.json');
+      if (st0 && st0.data && Array.isArray(st0.data.cookies) && st0.data.cookies.length) {
+        console.log('using shared auth.json cookies, expires_at', new Date(st0.data.expires_at).toISOString());
+        await applyStateCookies(st0.data.cookies);
+      }
+    } catch (e) { console.log('initial state read err', e.message); }
+  }
   // 诊断：登录续期/入房相关接口的状态码 + 页面 console 错误（不打印 token）
   page.on('response', (r) => {
     const u = r.url();
@@ -213,6 +320,64 @@ async function cfLiveNow(uid) {
   }
   fs.writeFileSync(path.join(OUT, 'enter-ok.json'), JSON.stringify(enterState, null, 1));
 
+  // ===== 声音：CreatorFans 播放器默认静音，必须用“真实点击”点掉「タップして音を出す」/喇叭按钮 =====
+  // 页面里 el.click() 不算用户手势，audio.play() 会被浏览器拒绝 → 录出来是假有声（-50dB）。
+  let soundOkAt = 0;
+  async function ensureSound(verbose) {
+    try {
+      const info = await Promise.race([
+        page.evaluate(() => {
+          const a = document.querySelector('audio[data-testid="live-player-audio"]');
+          const b = document.querySelector('button[data-testid="live-player-sound"]');
+          const overlay = [...document.querySelectorAll('button')].some((x) => /タップして音を出す/.test(x.innerText || ''));
+          return { aMuted: a ? a.muted : null, aPaused: a ? a.paused : null, aCt: a ? Math.round(a.currentTime || 0) : null, soundAria: b ? b.getAttribute('aria-label') : null, overlay };
+        }),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('sound eval timeout')), 8000)),
+      ]);
+      const needClick = info.overlay || info.soundAria === '音を出す' || info.aMuted === true || info.aPaused === true;
+      if (needClick) {
+        try {
+          const overlayBtn = page.locator('button', { hasText: 'タップして音を出す' }).first();
+          if (await overlayBtn.count()) await overlayBtn.click({ timeout: 3000 });
+        } catch (e) { console.log('sound click overlay err', e.message); }
+        try {
+          const sb = page.locator('button[data-testid="live-player-sound"][aria-label="音を出す"]').first();
+          if (await sb.count()) await sb.click({ timeout: 3000 });
+        } catch (e) { console.log('sound click btn err', e.message); }
+        await page.waitForTimeout(800);
+      }
+      let info2 = await page.evaluate(() => {
+        const a = document.querySelector('audio[data-testid="live-player-audio"]');
+        return { aMuted: a ? a.muted : null, aPaused: a ? a.paused : null, aCt: a ? Math.round(a.currentTime || 0) : null };
+      });
+      if (info2 && info2.aPaused) {
+        await page.evaluate(async () => { try { const a = document.querySelector('audio[data-testid="live-player-audio"]'); if (a) await a.play(); } catch (e) {} }).catch(() => {});
+        await page.waitForTimeout(600);
+        info2 = await page.evaluate(() => { const a = document.querySelector('audio[data-testid="live-player-audio"]'); return { aMuted: a ? a.muted : null, aPaused: a ? a.paused : null, aCt: a ? Math.round(a.currentTime || 0) : null }; });
+      }
+      if (verbose || needClick) console.log('SOUND', JSON.stringify(info), '->', JSON.stringify(info2));
+      const ok = info2 ? (info2.aMuted === false && info2.aPaused === false) : false;
+      if (ok) soundOkAt = Date.now();
+      return ok;
+    } catch (e) { console.log('ensureSound err', e.message); return false; }
+  }
+
+  // 裁剪区域：只要播放器画面，不要下面的直播评论
+  try {
+    const crop = await page.evaluate(() => {
+      const p = document.querySelector('[data-testid="live-player"]') || document.querySelector('video');
+      if (!p) return null;
+      const r = p.getBoundingClientRect();
+      return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    if (crop && crop.w > 100 && crop.h > 50) {
+      fs.writeFileSync(path.join(OUT, 'crop.json'), JSON.stringify(crop));
+      console.log('CROP', JSON.stringify(crop));
+    } else console.log('CROP skipped (player rect not usable)', JSON.stringify(crop));
+  } catch (e) { console.log('crop err', e.message); }
+
+  await ensureSound(true);
+
   // ===== 音量自检 =====
   function curSegDir() { return path.join(OUT, 'segs', 's' + segIndex); }
   function measureVolume() {
@@ -279,6 +444,8 @@ async function cfLiveNow(uid) {
     await page.waitForTimeout(15000);
     if (Date.now() - started > 30000 && (Date.now() - started) % 60000 < 16000) await ensureInRoom();
     if (Date.now() - lastCookieSync > 60000) { lastCookieSync = Date.now(); await syncCookies(); }
+    // 声音掉了（被静音/重载后重置）就重新点喇叭
+    if (Date.now() - soundOkAt > 20000) await ensureSound(false);
 
     let st = null;
     try {
@@ -364,6 +531,7 @@ async function cfLiveNow(uid) {
   await page.waitForTimeout(8000);
   try { pageState = await page.evaluate(() => ({ startedAt: window.__recState && window.__recState.startedAt, firstTrackAt: window.__recState && window.__recState.firstTrackAt, tracks: window.__recState && window.__recState.tracks, chunks: window.__recState && window.__recState.chunks, err: window.__recState && window.__recState.err })); } catch (e) {}
   console.log('page final state', JSON.stringify(pageState));
+  try { fs.writeFileSync(path.join(OUT, 'sound-check.json'), JSON.stringify({ soundOkAt, at: Date.now() })); } catch (e) {}
 
   await syncCookies();
 
