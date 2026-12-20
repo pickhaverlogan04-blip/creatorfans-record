@@ -60,7 +60,7 @@ jobs:
           set -e
           API="https://api.creatorfans.co"
           ID="$IN_LIVE_ID"
-          UID="$IN_UID"
+          CUID="$IN_UID"
           NAME="$IN_NAME"
           TITLE=""
           AVATAR=""
@@ -73,7 +73,7 @@ jobs:
           SLOT=$(curl -s --max-time 30 "$API/public/live_stream_slots/$ID")
           TITLE=$(echo "$SLOT" | jq -r '.liveStreamSlot.title // empty')
           STATUS=$(echo "$SLOT" | jq -r '.liveStreamSlot.status // empty')
-          [ -z "$UID" ] && UID=$(echo "$SLOT" | jq -r '.liveStreamSlot.creator.id // empty')
+          [ -z "$CUID" ] && CUID=$(echo "$SLOT" | jq -r '.liveStreamSlot.creator.id // empty')
           [ -z "$NAME" ] && NAME=$(echo "$SLOT" | jq -r '.liveStreamSlot.creator.nickName // .liveStreamSlot.creator.masterNickName // empty')
           AVATAR=$(echo "$SLOT" | jq -r '.liveStreamSlot.creator.imageUrl // empty')
           SHORT=$(echo "$ID" | cut -c1-8)
@@ -82,11 +82,11 @@ jobs:
             echo "short_id=$SHORT"
             echo "title=$TITLE"
             echo "streamer_name=$NAME"
-            echo "streamer_uid=$UID"
+            echo "streamer_uid=$CUID"
             echo "avatar=$AVATAR"
             echo "status=$STATUS"
           } >> "$GITHUB_OUTPUT"
-          echo "detected id=$ID uid=$UID name=[$NAME] status=[$STATUS] title=[$TITLE]"
+          echo "detected id=$ID uid=$CUID name=[$NAME] status=[$STATUS] title=[$TITLE]"
 
   record:
     needs: check
