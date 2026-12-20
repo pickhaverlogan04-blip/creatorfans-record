@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: creatorfans-watchdog
+  group: creatorfans-watchdog-main
   cancel-in-progress: false
 
 jobs:
