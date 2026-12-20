@@ -1,0 +1,32 @@
+name: creatorfans-cookie-check
+
+# 只打印字段名/数量/过期时间，不打印 cookie 值
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check CF_COOKIES
+        env:
+          CF_COOKIES: ${{ secrets.CF_COOKIES }}
+        run: |
+          set -e
+          node -e '
+            const fs=require("fs");
+            const c=JSON.parse((process.env.CF_COOKIES||"[]").replace(/^\uFEFF/,""));
+            let bad=0;
+            for (const x of c) {
+              const exp = x.expires>0 ? new Date(x.expires*1000).toISOString() : "session";
+              console.log((x.domain||"")+" :: "+x.name+" :: len="+String(x.value||"").length+" :: exp="+exp+" :: httpOnly="+x.httpOnly);
+              if (x.expires>0 && x.expires*1000 < Date.now()) bad++;
+            }
+            const need=["fans_refresh_token","fans_device_id"];
+            const names=c.map(x=>x.name);
+            const miss=need.filter(n=>!names.includes(n) || !c.find(x=>x.name===n).value);
+            console.log("cookies="+c.length+" expired="+bad+" missing="+(miss.join(",")||"none"));
+            if (miss.length || bad) { console.log("::error::CF_COOKIES invalid"); process.exit(1); }
+            console.log("cookie-check OK");
+          '
