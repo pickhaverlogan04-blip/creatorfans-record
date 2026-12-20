@@ -1,0 +1,7 @@
+{
+  "_comment": "CreatorFans 主播清单。uid = 主播 id（https://creatorfans.co/creators/<uid>）。longTerm=每场都录；temp=录指定场次，remainStreams 是剩余场数。可在 TG 群发主播主页/直播链接自动添加。",
+  "longTerm": [],
+  "temp": [],
+  "_listMessageId": 0,
+  "_ruleMessageId": 0
+}
