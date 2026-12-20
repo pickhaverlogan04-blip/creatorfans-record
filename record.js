@@ -128,6 +128,14 @@ async function cfLiveNow(uid) {
   }
 
   const page = await ctx.newPage();
+  // 诊断：登录续期/入房相关接口的状态码 + 页面 console 错误（不打印 token）
+  page.on('response', (r) => {
+    const u = r.url();
+    if (/\/auth\/(token\/refresh|login|oauth)|\/live_stream_slots\/[^/]+\/(join|access)|\/public\/live_stream_slots/.test(u)) {
+      console.log('RESP', r.status(), r.request().method(), u.replace(/\?.*$/, '').slice(0, 120));
+    }
+  });
+  page.on('console', (m) => { if (m.type() === 'error') console.log('PAGE_ERR', String(m.text() || '').slice(0, 200)); });
   let segIndex = 1;
   let count = 0;
   await page.exposeFunction('__deliverChunk', (b64, idx) => {
@@ -170,7 +178,7 @@ async function cfLiveNow(uid) {
     try {
       return await page.evaluate(() => {
         const btns = Array.from(document.querySelectorAll('button,a[role=button]'));
-        const b = btns.find((x) => /同意|18歳以上|参加|入室|入る|視聴|再生|チケット|購入/.test(x.innerText || '') === false ? false : /同意して|18歳以上|参加する|入室する|視聴する|視聴を開始|再生する/.test((x.innerText || '')));
+        const b = btns.find((x) => /同意して|18歳以上です|参加する|入室する|視聴する|視聴を開始|再生する|音を出す|音声を有効|ミュート解除/.test((x.innerText || '')));
         if (b) { b.click(); return 'clicked:' + (b.innerText || '').trim().slice(0, 24); }
         return 'no-button(' + btns.length + ')';
       });
