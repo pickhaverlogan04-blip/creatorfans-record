@@ -336,6 +336,7 @@ async function cfLiveNow(uid) {
       ]);
       const needClick = info.overlay || info.soundAria === '音を出す' || info.aMuted === true || info.aPaused === true;
       if (needClick) {
+        // 依次尝试：中间「タップして音を出す」→ 底部喇叭 → 右上角喇叭(×)（移动端布局是右上角这个）
         try {
           const overlayBtn = page.locator('button', { hasText: 'タップして音を出す' }).first();
           if (await overlayBtn.count()) await overlayBtn.click({ timeout: 3000 });
@@ -344,8 +345,28 @@ async function cfLiveNow(uid) {
           const sb = page.locator('button[data-testid="live-player-sound"][aria-label="音を出す"]').first();
           if (await sb.count()) await sb.click({ timeout: 3000 });
         } catch (e) { console.log('sound click btn err', e.message); }
+        try {
+          const hb = page.locator('button[data-testid="live-player-sound-hint"][aria-label="音を出す"]').first();
+          if (await hb.count()) await hb.click({ timeout: 3000 });
+        } catch (e) { console.log('sound click hint err', e.message); }
         await page.waitForTimeout(800);
       }
+      // 音量拉满：滑块 max=1，把 range 值设 1（React 受控 input 用原生 setter + input 事件）
+      try {
+        const vol = await page.evaluate(() => {
+          const range = document.querySelector('[data-testid="live-player-sound-control"] input[type="range"]');
+          if (range) {
+            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+            set.call(range, range.max || '1');
+            range.dispatchEvent(new Event('input', { bubbles: true }));
+            range.dispatchEvent(new Event('change', { bubbles: true }));
+          }
+          const a = document.querySelector('audio[data-testid="live-player-audio"]');
+          if (a) a.volume = 1;
+          return { range: range ? range.value : null, audioVol: a ? a.volume : null };
+        });
+        console.log('VOLUME', JSON.stringify(vol));
+      } catch (e) { console.log('volume set err', e.message); }
       let info2 = await page.evaluate(() => {
         const a = document.querySelector('audio[data-testid="live-player-audio"]');
         return { aMuted: a ? a.muted : null, aPaused: a ? a.paused : null, aCt: a ? Math.round(a.currentTime || 0) : null };
