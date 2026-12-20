@@ -1,0 +1,386 @@
+// CreatorFans 录制：Playwright 打开 /live/{slotId}（带登录 cookie）→ 页面内 recorder.js 取音 + 整页录屏
+const { chromium } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
+
+let LIVE_ID = process.env.LIVE_ID;
+const STREAMER_UID = process.env.STREAMER_UID || '';
+const OUT = process.env.OUT_DIR || 'out';
+const PREWARM = String(process.env.PREWARM || '') === '1';
+const MAX_SEC = Number(process.env.MAX_SEC || 0);
+const CF_API = 'https://api.creatorfans.co';
+const CF_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const TG_TOK = process.env.TG_BOT_TOKEN;
+const TG_CHAT = process.env.TG_CHAT;
+
+if (!LIVE_ID) { console.log('no LIVE_ID, exit'); process.exit(0); }
+
+let cookies = [];
+try {
+  const raw = JSON.parse((process.env.CF_COOKIES || '[]').replace(/^\uFEFF/, ''));
+  cookies = raw.filter((c) => c && c.name && /creatorfans\.co$/i.test(String(c.domain || '')));
+} catch (e) { console.log('cookie parse error', e.message); }
+console.log('cookies loaded:', cookies.length, cookies.map((c) => c.name).join(','));
+
+async function fail(msg) {
+  console.log('::error::' + msg);
+  if (TG_TOK && TG_CHAT) {
+    try {
+      await fetch(`https://api.telegram.org/bot${TG_TOK}/sendMessage`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: TG_CHAT, text: '⚠️ CreatorFans 录制中止：' + msg }),
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (e) {}
+  }
+  process.exit(1);
+}
+(async () => {
+  if (!cookies.some((c) => c.name === 'fans_refresh_token')) {
+    await fail('COOKIE INCOMPLETE: 缺 fans_refresh_token（当前: ' + cookies.map((c) => c.name).join(',') + '）');
+  }
+})();
+
+function normalizeCookie(c) {
+  return {
+    name: c.name, value: c.value, domain: c.domain, path: c.path || '/',
+    expires: typeof c.expires === 'number' && c.expires > 0 ? Math.floor(c.expires) : -1,
+    httpOnly: !!c.httpOnly, secure: !!c.secure,
+    sameSite: ['Strict', 'Lax', 'None'].includes(c.sameSite) ? c.sameSite : 'Lax',
+  };
+}
+async function cfSlot(id) {
+  try {
+    const r = await fetch(CF_API + '/public/live_stream_slots/' + encodeURIComponent(id), { headers: { Accept: 'application/json' } });
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j.liveStreamSlot || null;
+  } catch (e) { return null; }
+}
+async function cfLiveNow(uid) {
+  try {
+    const q = uid ? '?creator_id=' + encodeURIComponent(uid) : '';
+    const r = await fetch(CF_API + '/public/live_now' + q, { headers: { Accept: 'application/json' } });
+    const j = await r.json();
+    return Array.isArray(j.items) ? j.items : [];
+  } catch (e) { return []; }
+}
+
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const HEADLESS = process.env.HEADLESS !== '0';
+  console.log('headless=' + HEADLESS, 'prewarm=' + PREWARM, 'max_sec=' + MAX_SEC);
+  const browser = await chromium.launch({
+    headless: HEADLESS,
+    args: ['--autoplay-policy=no-user-gesture-required', '--disable-blink-features=AutomationControlled', '--use-fake-ui-for-media-stream', '--no-sandbox'],
+  });
+  const videoStartedAt = Date.now();
+  const ctx = await browser.newContext({
+    userAgent: CF_UA, viewport: { width: 720, height: 1280 }, locale: 'ja-JP',
+    recordVideo: { dir: path.join(OUT, 'video'), size: { width: 720, height: 1280 } },
+  });
+  try { await ctx.addCookies(cookies.map(normalizeCookie)); } catch (e) { console.log('addCookies error', e.message); }
+
+  // 录制结束/页面刷新后 cookie 会变（refresh token 轮换），必须写回 Secret
+  async function persistCookies() {
+    const pat = process.env.GH_PAT, repo = process.env.GITHUB_REPOSITORY;
+    if (!pat || !repo) { console.log('no GH_PAT/GITHUB_REPOSITORY, skip secret persist'); return false; }
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const sodium = require('libsodium-wrappers');
+        await sodium.ready;
+        const pkRes = await fetch(`https://api.github.com/repos/${repo}/actions/secrets/public-key`, { headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json' } });
+        if (!pkRes.ok) { await new Promise((r) => setTimeout(r, 2000 * attempt)); continue; }
+        const pk = await pkRes.json();
+        const value = JSON.stringify(cookies.map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path || '/', expires: c.expires || -1, httpOnly: !!c.httpOnly, secure: !!c.secure, sameSite: c.sameSite || 'Lax' })));
+        const sealed = sodium.crypto_box_seal(sodium.from_string(value), sodium.from_base64(pk.key, sodium.base64_variants.ORIGINAL));
+        const put = await fetch(`https://api.github.com/repos/${repo}/actions/secrets/CF_COOKIES`, {
+          method: 'PUT', headers: { Authorization: `Bearer ${pat}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ encrypted_value: sodium.to_base64(sealed, sodium.base64_variants.ORIGINAL), key_id: pk.key_id }),
+        });
+        console.log('secret persisted: CF_COOKIES', put.status, `(attempt ${attempt})`);
+        if (put.ok) return true;
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+      } catch (e) { console.log(`persist err (attempt ${attempt}):`, e.message); await new Promise((r) => setTimeout(r, 2000 * attempt)); }
+    }
+    console.log('::warning::SECRET PERSIST FAILED 3x - token chain may break');
+    if (TG_TOK && TG_CHAT) {
+      try { await fetch(`https://api.telegram.org/bot${TG_TOK}/sendMessage`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chat_id: TG_CHAT, text: '⚠️ CreatorFans 登录态写回失败！下次录制可能会掉登录，请尽快重新导出 cookie。' }) }); } catch (e) {}
+    }
+    return false;
+  }
+  async function syncCookies() {
+    try {
+      const fresh = await ctx.cookies();
+      const list = fresh.filter((c) => /creatorfans\.co$/i.test(String(c.domain || '')));
+      if (!list.length) return;
+      const a = JSON.stringify(cookies.map((c) => [c.name, c.value]));
+      const b = JSON.stringify(list.map((c) => [c.name, c.value]));
+      if (a !== b) {
+        console.log('cookies changed, syncing back to Secret');
+        cookies = list.map((c) => ({ ...c, expires: typeof c.expires === 'number' ? c.expires : -1 }));
+        await persistCookies();
+      }
+    } catch (e) { console.log('cookie sync err', e.message); }
+  }
+
+  const page = await ctx.newPage();
+  let segIndex = 1;
+  let count = 0;
+  await page.exposeFunction('__deliverChunk', (b64, idx) => {
+    try {
+      const buf = Buffer.from(b64, 'base64');
+      const dir = path.join(OUT, 'segs', 's' + segIndex);
+      fs.mkdirSync(dir, { recursive: true });
+      const name = `part_${String(idx).padStart(4, '0')}.webm`;
+      fs.writeFileSync(path.join(dir, name), buf);
+      count++;
+      if (idx <= 3 || idx % 10 === 0) console.log(`chunk s${segIndex} #${idx} saved ${buf.length} bytes`);
+    } catch (e) { console.log('save chunk error', e.message); }
+  });
+  await page.addInitScript({ path: path.join(__dirname, 'recorder.js') });
+  page.on('crash', () => console.log('PAGE CRASHED'));
+  const liveUrl = () => 'https://creatorfans.co/live/' + LIVE_ID;
+
+  // 预热：还没开播就先等（最多 5 分钟），开播后再进页面
+  if (PREWARM) {
+    let waited = 0;
+    while (waited < 300000) {
+      const s = await cfSlot(LIVE_ID);
+      if (s && s.status === 'live') break;
+      await page.waitForTimeout(5000);
+      waited += 5000;
+    }
+    console.log('prewarm wait done', waited + 'ms');
+  }
+
+  console.log('goto', liveUrl());
+  await page.goto(liveUrl(), { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.log('goto err', e.message));
+  await page.waitForTimeout(4000);
+  if (/\/login/.test(page.url())) {
+    await page.waitForTimeout(5000);
+    if (/\/login/.test(page.url())) await fail('打开直播页被重定向到登录页 ' + page.url());
+  }
+
+  // 兜底点击（recorder.js 的 autoEnter 也会点）
+  async function fallbackClick() {
+    try {
+      return await page.evaluate(() => {
+        const btns = Array.from(document.querySelectorAll('button,a[role=button]'));
+        const b = btns.find((x) => /同意|18歳以上|参加|入室|入る|視聴|再生|チケット|購入/.test(x.innerText || '') === false ? false : /同意して|18歳以上|参加する|入室する|視聴する|視聴を開始|再生する/.test((x.innerText || '')));
+        if (b) { b.click(); return 'clicked:' + (b.innerText || '').trim().slice(0, 24); }
+        return 'no-button(' + btns.length + ')';
+      });
+    } catch (e) { return 'ERR:' + e.message; }
+  }
+
+  async function waitEnter(timeoutMs) {
+    const ok = await page.waitForFunction(() => window.__recState && (window.__recState.tracks > 0 || window.__recState.entered === true), { timeout: timeoutMs }).then(() => true).catch(() => false);
+    if (!ok) console.log('ENTER fallback click:', await fallbackClick());
+    if (!ok) {
+      const ok2 = await page.waitForFunction(() => window.__recState && (window.__recState.tracks > 0 || window.__recState.entered === true), { timeout: 20000 }).then(() => true).catch(() => false);
+      if (ok2) return true;
+    }
+    return ok;
+  }
+
+  // 预热派发时页面可能还没 live（最多等 4 分钟）
+  const enterOk = await waitEnter(PREWARM ? 240000 : 90000);
+  console.log('ENTER confirmed:', enterOk);
+  let enterState = null;
+  try {
+    enterState = await Promise.race([
+      page.evaluate(() => ({ rec: window.__recState || null, url: location.href, media: document.querySelectorAll('audio,video').length, text: document.body.innerText.slice(0, 300) })),
+      new Promise((r) => setTimeout(() => r({ timeout: true }), 8000)),
+    ]);
+  } catch (e) { enterState = { err: e.message }; }
+  console.log('ENTER state:', JSON.stringify(enterState));
+  if (!enterOk) {
+    fs.writeFileSync(path.join(OUT, 'enter-fail.json'), JSON.stringify(enterState, null, 1));
+    if (/\/login/.test(page.url())) await fail('入场失败，页面停在登录页 ' + page.url());
+    await fail('入场失败：没有拿到音轨（可能被门票/密码挡住或页面结构变了）');
+  }
+  fs.writeFileSync(path.join(OUT, 'enter-ok.json'), JSON.stringify(enterState, null, 1));
+
+  // ===== 音量自检 =====
+  function curSegDir() { return path.join(OUT, 'segs', 's' + segIndex); }
+  function measureVolume() {
+    let parts = [];
+    try { parts = fs.readdirSync(curSegDir()).filter((f) => /^part_\d+\.webm$/.test(f)).sort(); } catch (e) { return { mv: null, frozen: false, n: 0 }; }
+    if (!parts.length) return { mv: null, frozen: false, n: 0 };
+    let frozen = false;
+    if (parts.length >= 3) {
+      try {
+        const h = parts.slice(-3).map((p) => crypto.createHash('md5').update(fs.readFileSync(path.join(curSegDir(), p))).digest('hex'));
+        frozen = h[0] === h[1] && h[1] === h[2];
+      } catch (e) {}
+    }
+    const tail = parts.length > 8 ? [parts[0]].concat(parts.slice(-8)) : parts;
+    const probe = path.join(os.tmpdir(), 'cf_probe.webm');
+    try {
+      const fd = fs.openSync(probe, 'w');
+      for (const p of tail) fs.writeSync(fd, fs.readFileSync(path.join(curSegDir(), p)));
+      fs.closeSync(fd);
+    } catch (e) { return { mv: null, frozen, n: parts.length }; }
+    const run = (args) => {
+      const r = spawnSync('ffmpeg', ['-hide_banner'].concat(args).concat(['-af', 'volumedetect', '-f', 'null', '-']), { encoding: 'utf8', timeout: 90000 });
+      const txt = String((r.stderr || '') + (r.stdout || ''));
+      const m = txt.match(/mean_volume:\s*(-?[\d.]+) dB/);
+      return m ? parseFloat(m[1]) : null;
+    };
+    let mv = run(['-sseof', '-20', '-i', probe]);
+    if (mv === null) mv = run(['-i', probe]);
+    return { mv, frozen, n: parts.length };
+  }
+
+  let reloginCount = 0;
+  let loginFailStreak = 0;
+  async function ensureInRoom() {
+    try {
+      const u = page.url();
+      const loggedOut = /\/login/.test(u);
+      const has = await page.evaluate(() => { try { return !!(window.__recState && (window.__recState.tracks > 0 || window.__recState.entered === true)); } catch (e) { return false; } });
+      if (loggedOut || !has) {
+        reloginCount++;
+        console.log('DETECTED left room / no audio, reload attempt', reloginCount, 'url=' + u);
+        segIndex++;
+        await page.goto(liveUrl(), { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.log('reload err', e.message));
+        await page.waitForTimeout(5000);
+        if (/\/login/.test(page.url())) {
+          loginFailStreak++;
+          console.log('still on login page after reload, streak =', loginFailStreak);
+          if (loginFailStreak >= 3) await fail('连续 3 次重载仍在登录页，cookie 已失效');
+          return;
+        }
+        loginFailStreak = 0;
+        await waitEnter(60000);
+      }
+    } catch (e) { console.log('ensureInRoom err', e.message); }
+  }
+
+  const started = Date.now();
+  let lastLog = 0, volChecks = 0, lastLiveConfirmedAt = Date.now(), silentStreak = 0, evalFails = 0;
+  let lastCookieSync = 0;
+  const REOPEN_TOLERANCE_MS = 5 * 60 * 1000;
+  const myIdAtStart = LIVE_ID;
+
+  while (true) {
+    await page.waitForTimeout(15000);
+    if (Date.now() - started > 30000 && (Date.now() - started) % 60000 < 16000) await ensureInRoom();
+    if (Date.now() - lastCookieSync > 60000) { lastCookieSync = Date.now(); await syncCookies(); }
+
+    let st = null;
+    try {
+      st = await Promise.race([
+        page.evaluate(() => window.__recState || null),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('evaluate timeout')), 15000)),
+      ]);
+      evalFails = 0;
+    } catch (e) {
+      evalFails++;
+      console.log('eval err', e.message, 'fails=' + evalFails);
+      if (evalFails >= 6) { console.log('page unresponsive for', evalFails, 'rounds, stop recording'); break; }
+    }
+
+    if (st && Date.now() - lastLog > 60000) {
+      console.log('state', JSON.stringify(st));
+      lastLog = Date.now();
+    }
+
+    if (Date.now() - started > (volChecks + 1) * 90000) {
+      volChecks++;
+      const pr = measureVolume();
+      console.log(`VOLUME_CHECK #${volChecks} mean_volume=${pr.mv} dB frozen=${pr.frozen} parts=${pr.n} (silent if ~-91)`);
+      const dead = pr.frozen || (pr.mv !== null && pr.mv < -80);
+      if (dead) {
+        silentStreak++;
+        console.log('AUDIO SILENT/STUCK, streak =', silentStreak, 'frozen=' + pr.frozen);
+        if (silentStreak >= 2 || pr.frozen) {
+          console.log('PERSISTENT SILENCE -> reload page and re-enter');
+          segIndex++;
+          try {
+            await page.goto(liveUrl(), { waitUntil: 'domcontentloaded', timeout: 60000 });
+            await page.waitForTimeout(5000);
+            await waitEnter(60000);
+          } catch (e) { console.log('reload err', e.message); }
+          silentStreak = 0;
+        } else {
+          console.log('first silent -> soft repair');
+          try {
+            const rep = await page.evaluate(() => (window.__repairAudio ? window.__repairAudio() : 'no-repair-hook'));
+            console.log('REPAIR result:', rep);
+          } catch (e) { console.log('repair err', e.message); }
+        }
+      } else if (pr.mv !== null) {
+        silentStreak = 0;
+      }
+    }
+
+    if (MAX_SEC > 0 && Date.now() - started > MAX_SEC * 1000) { console.log('max duration reached'); break; }
+    if (Date.now() - started > 5.5 * 3600 * 1000) { console.log('time guard'); break; }
+
+    if (evalFails === 0 && Date.now() - started > 60000) {
+      const s = await cfSlot(LIVE_ID);
+      if (s && s.status === 'live') {
+        lastLiveConfirmedAt = Date.now();
+      } else if (s) {
+        // 当前场次结束：看主播是不是很快重开了新一场
+        const gapMs = Date.now() - lastLiveConfirmedAt;
+        console.log('slot not live (status=' + s.status + '), gap=' + Math.round(gapMs / 1000) + 's');
+        const lives = await cfLiveNow(STREAMER_UID);
+        const other = lives.find((x) => x.id !== LIVE_ID && x.id !== myIdAtStart);
+        if (other && gapMs <= REOPEN_TOLERANCE_MS) {
+          console.log('stream RE-OPENED, following:', other.id);
+          LIVE_ID = other.id;
+          segIndex++;
+          await page.goto(liveUrl(), { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.log('follow goto err', e.message));
+          await page.waitForTimeout(5000);
+          await waitEnter(60000);
+          lastLiveConfirmedAt = Date.now();
+          continue;
+        }
+        console.log('stream ended, stop recording');
+        break;
+      } else {
+        console.log('slot status unknown (network), keep recording');
+      }
+    }
+  }
+
+  // 结束收尾：停录音器，记录页面状态
+  let pageState = null;
+  try { await page.evaluate(() => window.__stopRec && window.__stopRec()); } catch (e) {}
+  await page.waitForTimeout(8000);
+  try { pageState = await page.evaluate(() => ({ startedAt: window.__recState && window.__recState.startedAt, firstTrackAt: window.__recState && window.__recState.firstTrackAt, tracks: window.__recState && window.__recState.tracks, chunks: window.__recState && window.__recState.chunks, err: window.__recState && window.__recState.err })); } catch (e) {}
+  console.log('page final state', JSON.stringify(pageState));
+
+  await syncCookies();
+
+  try {
+    const v = page.video();
+    await page.close();
+    await ctx.close();
+    if (v) {
+      const videoPath = await v.path();
+      console.log('video path', videoPath);
+      if (videoPath && fs.existsSync(videoPath)) {
+        fs.copyFileSync(videoPath, path.join(OUT, 'screen.webm'));
+        console.log('screen.webm copied', fs.statSync(path.join(OUT, 'screen.webm')).size);
+      }
+    }
+  } catch (e) { console.log('video save err', e.message); }
+
+  // 裁掉开头的空白：以拿到第一路音轨的时刻为准
+  try {
+    const firstTrackAt = Number(pageState && pageState.firstTrackAt) || 0;
+    const RENDER_BUFFER_MS = 3000;
+    const offsetMs = firstTrackAt > 0 ? Math.max(0, firstTrackAt - videoStartedAt + RENDER_BUFFER_MS) : 0;
+    fs.writeFileSync(path.join(OUT, 'audio_offset.txt'), String(offsetMs), 'utf8');
+    console.log('blank head ms =', offsetMs, '(videoStartedAt=' + videoStartedAt + ', firstTrackAt=' + firstTrackAt + ')');
+  } catch (e) { console.log('offset write err', e.message); }
+  await browser.close();
+  console.log('done, chunks =', count, 'segments =', segIndex);
+})().catch((e) => { console.log('record fatal', e); process.exit(1); });
