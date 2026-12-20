@@ -201,16 +201,37 @@
   // 自动点掉年龄/条款弹窗、入场按钮（点错也无害：只点白名单文案）
   (function autoEnter() {
     var tries = 0;
+    var lastSoundClick = 0;
     var timer = setInterval(function () {
       tries++;
       try {
         if (S.entered) { S.enterState = 'in-room'; clearInterval(timer); return; }
-        if (tries > 180) { S.enterState = 'timeout'; clearInterval(timer); return; }
+        if (tries > 240) { S.enterState = 'timeout'; clearInterval(timer); return; }
+        // ① 声音门：页面会提示「タップして音を出す」，不点就不出声音（实测踩坑）
+        if (Date.now() - lastSoundClick > 3000) {
+          var all = document.querySelectorAll('button, [role=button], div, span, a');
+          for (var k = 0; k < all.length; k++) {
+            var el = all[k];
+            var txt = (el.textContent || '').trim();
+            if (!txt || txt.length > 24) continue;
+            if (/^(タップして音を出す|タップして音声を出す|タップして音声を有効にする|音を出す|音声を有効にする|ミュート解除|タップして再生|音声OFF|音声をONにする)$/.test(txt)) {
+              if (el.children.length === 0 || el.tagName === 'BUTTON' || el.getAttribute('role') === 'button') {
+                el.click();
+                S.soundClicks = (S.soundClicks || 0) + 1;
+                S.lastSoundClick = txt;
+                S.lastSoundClickAt = Date.now();
+                lastSoundClick = Date.now();
+                break;
+              }
+            }
+          }
+        }
+        // ② 年龄/条款弹窗、入场按钮
         var btns = document.querySelectorAll('button, a[role=button]');
         for (var i = 0; i < btns.length; i++) {
           var t = (btns[i].innerText || '').trim();
-          if (!t || t.length > 32) continue;
-          if (/^(同意して(続ける|進む|入る)|同意する|18歳以上(です)?|年齢確認|はい|参加する|入室する|視聴する|視聴を開始する|再生する|OK)$/.test(t)) {
+          if (!t || t.length > 40) continue;
+          if (/^(同意して(続ける|進む|入る)|同意する|18歳以上(です)?|.*18歳以上です.*|年齢確認|はい|参加する|入室する|視聴する|視聴を開始する|再生する|OK)$/.test(t)) {
             btns[i].click();
             S.lastEnterClick = t;
             S.enterAtMs = Date.now();
