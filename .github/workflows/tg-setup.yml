@@ -1,0 +1,18 @@
+name: creatorfans-tg-setup
+
+# 一次性诊断：打印 bot 身份和最近收到过消息的群（用来拿群 chat_id）。只打印 chat id/title，不打印 token。
+on:
+  workflow_dispatch:
+
+jobs:
+  tg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect bot updates
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+        run: |
+          set -e
+          curl -sf "https://api.telegram.org/bot${TG_BOT_TOKEN}/getMe" | jq -r '"bot: @\(.result.username) id=\(.result.id)"'
+          UPD=$(curl -sf "https://api.telegram.org/bot${TG_BOT_TOKEN}/getUpdates?limit=30")
+          echo "$UPD" | jq -r '.result[] | (.message // .my_chat_member // .edited_message // {}) as $m | "update=\(.update_id) type=\(if .message then "message" elif .my_chat_member then "my_chat_member" else "other" end) chat_id=\($m.chat.id // "-") title=\($m.chat.title // $m.chat.username // "-") text=\($m.text // $m.new_chat_member.status // "-")"'
