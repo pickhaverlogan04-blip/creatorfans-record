@@ -660,7 +660,6 @@ async function refreshLiveMap() {
         const short = String(it.id).slice(0, 8);
         const key = 'pre:' + uid + '|' + it.id;
         if (seenShort(short)) continue;
-        if (activeRuns.length) { console.log('busy, skip prewarm', s.name); continue; }
         const rr = runsFor(runs, short);
         if (rr.some(runActive) || rr.some((r) => r.conclusion === 'success')) continue;
         if (rr.filter((r) => r.conclusion === 'failure').length >= 2) continue;
@@ -685,7 +684,6 @@ async function refreshLiveMap() {
           markShort(short);
           continue;
         }
-        if (activeRuns.length) { console.log('busy, defer', s.name, short); continue; }
         runs = await fetchRecordRuns(true);
         const rr = runsFor(runs, short);
         if (rr.some(runActive)) continue;
