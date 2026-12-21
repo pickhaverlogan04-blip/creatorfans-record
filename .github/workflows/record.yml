@@ -1,6 +1,6 @@
 name: creatorfans-record
 # 末尾带 [live_id 前8位]：watchdog 靠它判断"这场是不是已经在录 / 已经录过"
-run-name: ${{ inputs.streamer_name || inputs.streamer_uid || 'auto' }} [${{ inputs.live_short }}]
+run-name: ${{ inputs.streamer_name || inputs.streamer_uid || 'auto' }} [${{ inputs.live_short }}] P${{ inputs.part || '1' }}
 
 on:
   workflow_dispatch:
@@ -33,6 +33,10 @@ on:
         description: 'max record seconds for quick tests (0 = until stream ends)'
         required: false
         default: '0'
+      part:
+        description: 'part number for long streams (1,2,3...; each part uploaded separately)'
+        required: false
+        default: '1'
 
 concurrency:
   # 每次 run 独立（不同场次/同一场都能并行）；同场重复由 watchdog 的 run-title 去重保证
@@ -149,6 +153,8 @@ jobs:
           TITLE: ${{ needs.check.outputs.title }}
           PREWARM: ${{ github.event.inputs.prewarm }}
           MAX_SEC: ${{ github.event.inputs.max_sec }}
+          PART: ${{ github.event.inputs.part || '1' }}
+          PART_SEC: '7200'
           CF_COOKIES: ${{ secrets.CF_COOKIES }}
           GH_PAT: ${{ secrets.GH_PAT }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -341,6 +347,7 @@ jobs:
           SNAME: ${{ needs.check.outputs.streamer_name }}
           TITLE: ${{ needs.check.outputs.title }}
           LIVE_ID: ${{ needs.check.outputs.live_id }}
+          PART: ${{ github.event.inputs.part || '1' }}
         run: |-
           set -euo pipefail
           FILE=$(ls out/recording_with_chat.mp4 2>/dev/null | head -1)
@@ -354,7 +361,7 @@ jobs:
           RAW_TITLE="${TITLE:-直播}"
           TAG=$(printf '%s' "$NAME" | perl -CS -pe 's/[^\p{L}\p{N}_]//g' | head -c 40)
           if [ -z "$TAG" ]; then TAG="${WHO:-live}"; fi
-          CAP="#${TAG} ${NAME} | ${RAW_TITLE} | ${DATE}"
+          CAP="#${TAG} ${NAME} | ${RAW_TITLE} | ${DATE} P${PART}"
           THUMB=/tmp/thumb.jpg
           MID=$((DUR / 2))
           ffmpeg -y -hide_banner -loglevel error -i "$FILE" -ss "$MID" -frames:v 1 -vf "scale=320:320:force_original_aspect_ratio=decrease" -q:v 3 "$THUMB" 2>&1 | head -3 || true
@@ -385,7 +392,7 @@ jobs:
           MSG_ID=$(echo "$SEND" | jq -r '.result.message_id' 2>/dev/null || echo "")
           echo "tg message_id=$MSG_ID"
           if [ -n "$MSG_ID" ] && [ "$MSG_ID" != "null" ] && [ -n "$GH_PAT" ]; then
-            node -e "const fs=require('fs');const [uid,name,msgId,liveId]=process.argv.slice(1);let a=[];try{a=JSON.parse(fs.readFileSync('uploads.json','utf8'))}catch(e){};if(!Array.isArray(a))a=[];a.push({uid:uid||'',name:name||'',msgId:Number(msgId),liveId:liveId||'',at:new Date().toISOString()});fs.writeFileSync('uploads.json',JSON.stringify(a.slice(-60),null,2))" "${WHO:-}" "${SNAME:-}" "$MSG_ID" "${LIVE_ID:-}" 2>/dev/null || true
+            node -e "const fs=require('fs');const [uid,name,msgId,liveId]=process.argv.slice(1);let a=[];try{a=JSON.parse(fs.readFileSync('uploads.json','utf8'))}catch(e){};if(!Array.isArray(a))a=[];a.push({uid:uid||'',name:name||'',msgId:Number(msgId),liveId:liveId||'',part:Number(process.env.PART||1),at:new Date().toISOString()});fs.writeFileSync('uploads.json',JSON.stringify(a.slice(-60),null,2))" "${WHO:-}" "${SNAME:-}" "$MSG_ID" "${LIVE_ID:-}" 2>/dev/null || true
             if [ -f uploads.json ]; then
               API="https://api.github.com/repos/$GITHUB_REPOSITORY/contents/uploads.json"
               SHA=$(curl -s -H "Authorization: Bearer $GH_PAT" "$API" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null || true)
