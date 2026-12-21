@@ -546,22 +546,27 @@ async function cfLiveNow(uid) {
     }
   }
 
-  // 结束收尾：停录音器，记录页面状态
+  // 结束收尾：每一步都加超时，任何一步卡住都不能拖死整个 job
+  // （2026-12-21 教训：5.5h 收尾时某一步卡到 350 分钟 job 超时，整场被取消没上传）
+  const withTimeout = (p, ms, label) => Promise.race([
+    Promise.resolve(p).catch((e) => { console.log('withTimeout err ' + label, e && e.message); return null; }),
+    new Promise((res) => setTimeout(() => { console.log('TIMEOUT ' + label + ' ' + ms + 'ms'); res(null); }, ms)),
+  ]);
   let pageState = null;
-  try { await page.evaluate(() => window.__stopRec && window.__stopRec()); } catch (e) {}
+  await withTimeout(page.evaluate(() => window.__stopRec && window.__stopRec()), 10000, 'stopRec');
   await page.waitForTimeout(8000);
-  try { pageState = await page.evaluate(() => ({ startedAt: window.__recState && window.__recState.startedAt, firstTrackAt: window.__recState && window.__recState.firstTrackAt, tracks: window.__recState && window.__recState.tracks, chunks: window.__recState && window.__recState.chunks, err: window.__recState && window.__recState.err })); } catch (e) {}
+  try { pageState = await withTimeout(page.evaluate(() => ({ startedAt: window.__recState && window.__recState.startedAt, firstTrackAt: window.__recState && window.__recState.firstTrackAt, tracks: window.__recState && window.__recState.tracks, chunks: window.__recState && window.__recState.chunks, err: window.__recState && window.__recState.err })), 10000, 'pageState'); } catch (e) {}
   console.log('page final state', JSON.stringify(pageState));
   try { fs.writeFileSync(path.join(OUT, 'sound-check.json'), JSON.stringify({ soundOkAt, at: Date.now() })); } catch (e) {}
 
-  await syncCookies();
+  await withTimeout(syncCookies(), 30000, 'syncCookies');
 
   try {
     const v = page.video();
-    await page.close();
-    await ctx.close();
+    await withTimeout(page.close(), 20000, 'page.close');
+    await withTimeout(ctx.close(), 30000, 'ctx.close');
     if (v) {
-      const videoPath = await v.path();
+      const videoPath = await withTimeout(v.path(), 15000, 'video.path');
       console.log('video path', videoPath);
       if (videoPath && fs.existsSync(videoPath)) {
         fs.copyFileSync(videoPath, path.join(OUT, 'screen.webm'));
@@ -578,6 +583,7 @@ async function cfLiveNow(uid) {
     fs.writeFileSync(path.join(OUT, 'audio_offset.txt'), String(offsetMs), 'utf8');
     console.log('blank head ms =', offsetMs, '(videoStartedAt=' + videoStartedAt + ', firstTrackAt=' + firstTrackAt + ')');
   } catch (e) { console.log('offset write err', e.message); }
-  await browser.close();
+  await withTimeout(browser.close(), 20000, 'browser.close');
   console.log('done, chunks =', count, 'segments =', segIndex);
+  process.exit(0);
 })().catch((e) => { console.log('record fatal', e); process.exit(1); });
