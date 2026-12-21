@@ -23,6 +23,8 @@ let listMessageId = CFG._listMessageId || 0;
 let ruleMessageId = CFG._ruleMessageId || 0;
 // 本进程已派发过的 live_id 前8位（进程内去重；重启后靠 runs API 查）
 const dispatchedShorts = new Set();
+const lastDispatchAt = {}; // short -> 最近一次派发时间（防 runs API 滞后导致重复派发）
+const PART_LIMIT_MIN = 120; // 与 record.yml 的 PART_SEC=7200 对应：一段最多录 120 分钟
 let lastAlertAt = 0;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -563,6 +565,7 @@ async function fetchRecordRuns(force) {
     return runsCache.runs;
   } catch (e) { console.log('runs fetch err', e.message); return runsCache.runs; }
 }
+function partOf(r) { const m = String(r.display_title || r.name || '').match(/\sP(\d+)\s*$/); return m ? parseInt(m[1], 10) : 0; }
 function runsFor(runs, short) {
   const re = new RegExp('\\[' + short + '\\]', 'i');
   return runs.filter((r) => re.test(String(r.display_title || r.name || '')));
@@ -664,9 +667,10 @@ async function refreshLiveMap() {
         if (rr.some(runActive) || rr.some((r) => r.conclusion === 'success')) continue;
         if (rr.filter((r) => r.conclusion === 'failure').length >= 2) continue;
         console.log('PREWARM', s.name, 'in', Math.round(ms / 1000) + 's', it.id);
-        const okp = await dispatch('record.yml', { live_id: it.id, live_short: short, streamer_uid: uid, streamer_name: s.name || '', prewarm: '1' });
+        const okp = await dispatch('record.yml', { live_id: it.id, live_short: short, streamer_uid: uid, streamer_name: s.name || '', prewarm: '1', part: '1' });
         if (okp) {
           markShort(short);
+          lastDispatchAt[short] = Date.now();
           runs = await fetchRecordRuns(true);
           activeRuns = runs.filter(runActive);
         }
@@ -678,7 +682,7 @@ async function refreshLiveMap() {
         if (!s) continue;
         if (s.ignoreIds && s.ignoreIds.includes(it.id)) continue;
         const short = String(it.id).slice(0, 8);
-        if (seenShort(short)) continue;
+        if (Date.now() - (lastDispatchAt[short] || 0) < 120000) continue; // 刚派发过（等 runs API 追上）
         if (it.ticketPoint != null || it.hasPasscode) {
           console.log('skip non-public (ticket/passcode):', s.name, it.id);
           markShort(short);
@@ -687,19 +691,32 @@ async function refreshLiveMap() {
         runs = await fetchRecordRuns(true);
         const rr = runsFor(runs, short);
         if (rr.some(runActive)) continue;
-        if (rr.some((r) => r.conclusion === 'success')) { markShort(short); continue; }
-        if (rr.filter((r) => r.conclusion === 'failure' || r.conclusion === 'cancelled').length >= 3) {
-          console.log('give up after 3 failed attempts:', s.name, short);
+        const succ = rr.filter((r) => r.conclusion === 'success');
+        let part = 1;
+        if (succ.length) {
+          // 上一段 success：如果它是「到时间上限被切段」的，而且直播还在 → 接着录下一段
+          const maxPart = Math.max(1, ...rr.map(partOf));
+          const lastSucc = succ.slice().sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0))[0];
+          const durMin = (new Date(lastSucc.updated_at || 0).getTime() - new Date(lastSucc.run_started_at || lastSucc.created_at || 0).getTime()) / 60000;
+          if (durMin < PART_LIMIT_MIN - 6) { markShort(short); continue; } // 上一段自然录完 → 这场已结束
+          part = maxPart + 1;
+          console.log('CONTINUE', s.name, 'part', part, '(last run', Math.round(durMin), 'min)');
+        }
+        const lastSuccAt = succ.length ? Math.max(...succ.map((r) => new Date(r.updated_at || r.created_at || 0).getTime())) : 0;
+        const failsAfterSucc = rr.filter((r) => (r.conclusion === 'failure' || r.conclusion === 'cancelled') && new Date(r.created_at || 0).getTime() > lastSuccAt).length;
+        if (failsAfterSucc >= 3) {
+          console.log('give up after 3 failed attempts:', s.name, short, 'part', part);
           markShort(short);
           continue;
         }
-        console.log('LIVE', s.name, it.id, String(it.title || '').slice(0, 30));
-        const ok = await dispatch('record.yml', { live_id: it.id, live_short: short, streamer_uid: uid, streamer_name: s.name || '', prewarm: '' });
+        console.log('LIVE', s.name, it.id, 'part', part, String(it.title || '').slice(0, 30));
+        const ok = await dispatch('record.yml', { live_id: it.id, live_short: short, streamer_uid: uid, streamer_name: s.name || '', prewarm: '', part: String(part) });
         if (ok) {
           markShort(short);
+          lastDispatchAt[short] = Date.now();
           runs = await fetchRecordRuns(true);
           activeRuns = runs.filter(runActive);
-          if (typeof s.remainStreams === 'number') {
+          if (part === 1 && typeof s.remainStreams === 'number') {
             s.remainStreams--;
             console.log('temp streamer', s.name, 'remaining:', s.remainStreams);
             if (s.remainStreams <= 0) {
