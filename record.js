@@ -11,6 +11,8 @@ const STREAMER_UID = process.env.STREAMER_UID || '';
 const OUT = process.env.OUT_DIR || 'out';
 const PREWARM = String(process.env.PREWARM || '') === '1';
 const MAX_SEC = Number(process.env.MAX_SEC || 0);
+const PART = Number(process.env.PART || 1); // 第几段（分P上传）
+const PART_SEC = Number(process.env.PART_SEC || 7200); // 每段最长秒数（默认 2 小时切段）
 const CF_API = 'https://api.creatorfans.co';
 const CF_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const TG_TOK = process.env.TG_BOT_TOKEN;
@@ -458,6 +460,7 @@ async function cfLiveNow(uid) {
   const started = Date.now();
   let lastLog = 0, volChecks = 0, lastLiveConfirmedAt = Date.now(), silentStreak = 0, evalFails = 0;
   let lastCookieSync = 0;
+  let partTimeLimited = false;
   const REOPEN_TOLERANCE_MS = 5 * 60 * 1000;
   const myIdAtStart = LIVE_ID;
 
@@ -516,6 +519,7 @@ async function cfLiveNow(uid) {
     }
 
     if (MAX_SEC > 0 && Date.now() - started > MAX_SEC * 1000) { console.log('max duration reached'); break; }
+    if (PART_SEC > 0 && Date.now() - started > PART_SEC * 1000) { console.log('part time limit reached, part=' + PART); partTimeLimited = true; break; }
     if (Date.now() - started > 5.4 * 3600 * 1000) { console.log('time guard'); break; }
 
     if (evalFails === 0 && Date.now() - started > 60000) {
@@ -558,6 +562,7 @@ async function cfLiveNow(uid) {
   try { pageState = await withTimeout(page.evaluate(() => ({ startedAt: window.__recState && window.__recState.startedAt, firstTrackAt: window.__recState && window.__recState.firstTrackAt, tracks: window.__recState && window.__recState.tracks, chunks: window.__recState && window.__recState.chunks, err: window.__recState && window.__recState.err })), 10000, 'pageState'); } catch (e) {}
   console.log('page final state', JSON.stringify(pageState));
   try { fs.writeFileSync(path.join(OUT, 'sound-check.json'), JSON.stringify({ soundOkAt, at: Date.now() })); } catch (e) {}
+  try { fs.writeFileSync(path.join(OUT, 'part-info.json'), JSON.stringify({ part: PART, partSec: PART_SEC, partTimeLimited, at: Date.now() })); } catch (e) {}
 
   await withTimeout(syncCookies(), 30000, 'syncCookies');
 
