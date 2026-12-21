@@ -92,7 +92,7 @@ jobs:
     needs: check
     if: needs.check.outputs.live_id != ''
     runs-on: ubuntu-latest
-    timeout-minutes: 350
+    timeout-minutes: 359
     steps:
       - uses: actions/checkout@v4
 
@@ -260,14 +260,14 @@ jobs:
             VFARG=""
             [ -n "$VF" ] && VFARG="-vf $VF"
             echo "merge: trim ${OFFSET_S}s of head"
-            ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+            ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
             if [ ! -s out/recording_with_chat.mp4 ] && [ -n "$VF" ]; then
               echo "retry merge without crop"
-              ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+              ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
             fi
             if [ ! -s out/recording_with_chat.mp4 ] && [ "$OFFSET_S" != "0" ]; then
               echo "retry merge without trim"
-              ffmpeg -y -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset veryfast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+              ffmpeg -y -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
             fi
           fi
           if [ -n "$AUDIO" ] && [ ! -s out/recording_with_chat.mp4 ]; then
