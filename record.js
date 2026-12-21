@@ -516,7 +516,7 @@ async function cfLiveNow(uid) {
     }
 
     if (MAX_SEC > 0 && Date.now() - started > MAX_SEC * 1000) { console.log('max duration reached'); break; }
-    if (Date.now() - started > 5.5 * 3600 * 1000) { console.log('time guard'); break; }
+    if (Date.now() - started > 5.4 * 3600 * 1000) { console.log('time guard'); break; }
 
     if (evalFails === 0 && Date.now() - started > 60000) {
       const s = await cfSlot(LIVE_ID);
