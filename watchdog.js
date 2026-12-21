@@ -715,6 +715,7 @@ async function refreshLiveMap() {
           const lastSucc = succ.slice().sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0))[0];
           const durMin = (new Date(lastSucc.updated_at || 0).getTime() - new Date(lastSucc.run_started_at || lastSucc.created_at || 0).getTime()) / 60000;
           // 优先看上传台账里的 timeLimited 标记；没有标记的旧记录退回用时长判断
+          uploadsCache.at = 0; // 强制刷新台账，避免缓存过期导致误判「到点切段」而多续一段
           const ups = await fetchUploads();
           const up = ups.find((u) => String(u.liveId || '') === String(it.id) && Number(u.part || 1) === maxPart);
           const timeLimited = up && typeof up.timeLimited === 'boolean' ? up.timeLimited : (durMin >= PART_LIMIT_MIN);
