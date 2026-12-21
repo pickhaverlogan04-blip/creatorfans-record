@@ -570,6 +570,22 @@ function runsFor(runs, short) {
   const re = new RegExp('\\[' + short + '\\]', 'i');
   return runs.filter((r) => re.test(String(r.display_title || r.name || '')));
 }
+// 读上传台账 uploads.json（30 秒缓存）：看上一段是不是「到时间上限被切段」（timeLimited）
+let uploadsCache = { at: 0, list: [] };
+async function fetchUploads() {
+  if (Date.now() - uploadsCache.at < 30000) return uploadsCache.list;
+  try {
+    const r = await fetchWithTimeout(`https://api.github.com/repos/${REPO}/contents/uploads.json`, {
+      headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json', 'User-Agent': 'cf-watchdog' },
+    }, 10000);
+    if (r.ok) {
+      const j = await r.json();
+      const list = JSON.parse(Buffer.from(j.content || '', 'base64').toString('utf8') || '[]');
+      uploadsCache = { at: Date.now(), list: Array.isArray(list) ? list : [] };
+    }
+  } catch (e) { console.log('uploads fetch err', e.message); }
+  return uploadsCache.list;
+}
 
 async function dispatch(workflow, inputs) {
   const url = `https://api.github.com/repos/${REPO}/actions/workflows/${workflow}/dispatches`;
@@ -698,9 +714,13 @@ async function refreshLiveMap() {
           const maxPart = Math.max(1, ...rr.map(partOf));
           const lastSucc = succ.slice().sort((a, b) => new Date(b.updated_at || 0) - new Date(a.updated_at || 0))[0];
           const durMin = (new Date(lastSucc.updated_at || 0).getTime() - new Date(lastSucc.run_started_at || lastSucc.created_at || 0).getTime()) / 60000;
-          if (durMin < PART_LIMIT_MIN - 6) { markShort(short); continue; } // 上一段自然录完 → 这场已结束
+          // 优先看上传台账里的 timeLimited 标记；没有标记的旧记录退回用时长判断
+          const ups = await fetchUploads();
+          const up = ups.find((u) => String(u.liveId || '') === String(it.id) && Number(u.part || 1) === maxPart);
+          const timeLimited = up && typeof up.timeLimited === 'boolean' ? up.timeLimited : (durMin >= PART_LIMIT_MIN);
+          if (!timeLimited) { markShort(short); continue; } // 上一段自然录完 → 这场已结束
           part = maxPart + 1;
-          console.log('CONTINUE', s.name, 'part', part, '(last run', Math.round(durMin), 'min)');
+          console.log('CONTINUE', s.name, 'part', part, '(last run', Math.round(durMin), 'min, timeLimited=' + timeLimited + ')');
         }
         const lastSuccAt = succ.length ? Math.max(...succ.map((r) => new Date(r.updated_at || r.created_at || 0).getTime())) : 0;
         const failsAfterSucc = rr.filter((r) => (r.conclusion === 'failure' || r.conclusion === 'cancelled') && new Date(r.created_at || 0).getTime() > lastSuccAt).length;
