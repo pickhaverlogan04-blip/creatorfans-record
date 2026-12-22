@@ -463,6 +463,7 @@ async function cfLiveNow(uid) {
   let lastLog = 0, volChecks = 0, lastLiveConfirmedAt = Date.now(), silentStreak = 0, evalFails = 0;
   let lastCookieSync = 0;
   let partTimeLimited = false;
+  let lastReloadAt = Date.now(); // 定期重载页面，防长直播页面变卡/无响应
   // 任何可能卡住的 await 都用 T() 包一层（2026-12-22 教训：2h 到点切段时主循环卡在某个 await，job 一直 in_progress）
   const T = (p, ms, label) => Promise.race([Promise.resolve(p).catch((e) => { console.log('T err ' + label, e && e.message); return null; }), new Promise((res) => setTimeout(() => { console.log('T TIMEOUT ' + label + ' ' + ms + 'ms'); res(null); }, ms))]);
   const REOPEN_TOLERANCE_MS = 5 * 60 * 1000;
@@ -474,6 +475,15 @@ async function cfLiveNow(uid) {
     if (Date.now() - lastCookieSync > 60000) { lastCookieSync = Date.now(); await T(syncCookies(), 30000, 'syncCookies'); }
     // 声音掉了（被静音/重载后重置）就重新点喇叭
     if (Date.now() - soundOkAt > 20000) await T(ensureSound(false), 30000, 'ensureSound');
+    // 每 30 分钟重载一次直播页（换新分段），避免长时间运行后页面无响应把录制卡死
+    if (Date.now() - lastReloadAt > 30 * 60 * 1000) {
+      lastReloadAt = Date.now();
+      segIndex++;
+      console.log('PERIODIC_RELOAD at', Math.round((Date.now() - started) / 60000), 'min');
+      await T(page.goto(liveUrl(), { waitUntil: 'domcontentloaded', timeout: 60000 }).catch((e) => console.log('periodic reload err', e.message)), 70000, 'periodicReload');
+      await page.waitForTimeout(5000);
+      await T(waitEnter(60000), 90000, 'periodicEnter');
+    }
 
     let st = null;
     try {
