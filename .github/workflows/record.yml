@@ -200,18 +200,19 @@ jobs:
               n=$((n+1))
               cat "$d"/part_*.webm > "/tmp/seg_$n.webm" 2>/dev/null || true
               if [ -s "/tmp/seg_$n.webm" ]; then
-                ffmpeg -y -hide_banner -loglevel error -i "/tmp/seg_$n.webm" -vn -c:a aac -b:a 256k -ar 48000 "/tmp/seg_$n.m4a" || true
-                if [ -s "/tmp/seg_$n.m4a" ]; then
-                  MV=$(measure "/tmp/seg_$n.m4a")
+                ffmpeg -y -hide_banner -loglevel error -i "/tmp/seg_$n.webm" -vn -c:a flac -ar 48000 "/tmp/seg_$n.flac" || true
+                if [ -s "/tmp/seg_$n.flac" ]; then
+                  MV=$(measure "/tmp/seg_$n.flac")
                   echo "segment $n audio mean_volume=$MV"
                   if [ -n "$MV" ] && awk -v v="$MV" 'BEGIN{exit !(v+0 > -80)}'; then
-                    echo "file '/tmp/seg_$n.m4a'" >> /tmp/seglist.txt
+                    echo "file '/tmp/seg_$n.flac'" >> /tmp/seglist.txt
                   fi
                 fi
               fi
             done
             if [ -s /tmp/seglist.txt ]; then
-              ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i /tmp/seglist.txt -vn -c:a aac -b:a 256k -ar 48000 out/recording.m4a || true
+              echo "loudnorm + AAC 256k once (from lossless flac segments)"
+              ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i /tmp/seglist.txt -vn -af "loudnorm=I=-16:LRA=11:TP=-1.5" -c:a aac -b:a 256k -ar 48000 out/recording.m4a || true
               if [ -s out/recording.m4a ]; then
                 MV=$(measure out/recording.m4a)
                 echo "page audio mean_volume=$MV"
@@ -222,7 +223,7 @@ jobs:
           # 2) 页面录音无效时用系统录音兜底
           if [ -z "$AUDIO" ] && [ -s out/audio.pcm ]; then
             echo "convert system capture (parec)"
-            ffmpeg -y -f s16le -ar 48000 -ac 2 -i out/audio.pcm -c:a aac -b:a 256k -ar 48000 "out/system.m4a" || true
+            ffmpeg -y -hide_banner -loglevel error -f s16le -ar 48000 -ac 2 -i out/audio.pcm -af "loudnorm=I=-16:LRA=11:TP=-1.5" -c:a aac -b:a 256k -ar 48000 "out/system.m4a" || true
             if [ -s out/system.m4a ]; then
               MV=$(measure out/system.m4a)
               echo "system audio mean_volume=$MV"
@@ -266,14 +267,14 @@ jobs:
             VFARG=""
             [ -n "$VF" ] && VFARG="-vf $VF"
             echo "merge: trim ${OFFSET_S}s of head"
-            ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+            ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a copy -shortest "out/recording_with_chat.mp4" || true
             if [ ! -s out/recording_with_chat.mp4 ] && [ -n "$VF" ]; then
               echo "retry merge without crop"
-              ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+              ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a copy -shortest "out/recording_with_chat.mp4" || true
             fi
             if [ ! -s out/recording_with_chat.mp4 ] && [ "$OFFSET_S" != "0" ]; then
               echo "retry merge without trim"
-              ffmpeg -y -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a aac -b:a 256k -ar 48000 -shortest "out/recording_with_chat.mp4" || true
+              ffmpeg -y -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a copy -shortest "out/recording_with_chat.mp4" || true
             fi
           fi
           if [ -n "$AUDIO" ] && [ ! -s out/recording_with_chat.mp4 ]; then
