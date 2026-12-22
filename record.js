@@ -285,12 +285,13 @@ async function cfLiveNow(uid) {
   // 兜底点击（recorder.js 的 autoEnter 也会点）
   async function fallbackClick() {
     try {
-      return await page.evaluate(() => {
+      const p = page.evaluate(() => {
         const btns = Array.from(document.querySelectorAll('button,a[role=button]'));
         const b = btns.find((x) => /同意して|18歳以上です|参加する|入室する|視聴する|視聴を開始|再生する|音を出す|音声を有効|ミュート解除/.test((x.innerText || '')));
         if (b) { b.click(); return 'clicked:' + (b.innerText || '').trim().slice(0, 24); }
         return 'no-button(' + btns.length + ')';
-      });
+      }).catch((e) => 'ERR:' + e.message);
+      return await Promise.race([p, new Promise((res) => setTimeout(() => res('fallback-timeout'), 8000))]);
     } catch (e) { return 'ERR:' + e.message; }
   }
 
