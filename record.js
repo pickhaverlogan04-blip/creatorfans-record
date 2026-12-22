@@ -472,7 +472,7 @@ async function cfLiveNow(uid) {
   while (true) {
     await page.waitForTimeout(15000);
     if (Date.now() - started > 30000 && (Date.now() - started) % 60000 < 16000) await T(ensureInRoom(), 150000, 'ensureInRoom');
-    if (Date.now() - lastCookieSync > 60000) { lastCookieSync = Date.now(); await T(syncCookies(), 30000, 'syncCookies'); }
+    // 共享 state 仓库已接管 token 续期；不再每 60 秒物理 syncCookies（实测 ctx.cookies()/persist 可能>30s，只会拖慢循环）。结束收尾时再做一次带超时的 syncCookies。
     // 声音掉了（被静音/重载后重置）就重新点喇叭
     if (Date.now() - soundOkAt > 20000) await T(ensureSound(false), 30000, 'ensureSound');
     // 每 30 分钟重载一次直播页（换新分段），避免长时间运行后页面无响应把录制卡死
