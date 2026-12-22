@@ -56,7 +56,7 @@ function normalizeCookie(c) {
 }
 async function cfSlot(id) {
   try {
-    const r = await fetch(CF_API + '/public/live_stream_slots/' + encodeURIComponent(id), { headers: { Accept: 'application/json' } });
+    const r = await fetch(CF_API + '/public/live_stream_slots/' + encodeURIComponent(id), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
     if (!r.ok) return null;
     const j = await r.json();
     return j.liveStreamSlot || null;
@@ -65,7 +65,7 @@ async function cfSlot(id) {
 async function cfLiveNow(uid) {
   try {
     const q = uid ? '?creator_id=' + encodeURIComponent(uid) : '';
-    const r = await fetch(CF_API + '/public/live_now' + q, { headers: { Accept: 'application/json' } });
+    const r = await fetch(CF_API + '/public/live_now' + q, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
     const j = await r.json();
     return Array.isArray(j.items) ? j.items : [];
   } catch (e) { return []; }
@@ -369,14 +369,15 @@ async function cfLiveNow(uid) {
         });
         console.log('VOLUME', JSON.stringify(vol));
       } catch (e) { console.log('volume set err', e.message); }
-      let info2 = await page.evaluate(() => {
+      const evalT = (fn, ms) => Promise.race([page.evaluate(fn).catch((e) => { console.log('ensureSound eval err', e.message); return null; }), new Promise((res) => setTimeout(() => res(null), ms))]);
+      let info2 = await evalT(() => {
         const a = document.querySelector('audio[data-testid="live-player-audio"]');
         return { aMuted: a ? a.muted : null, aPaused: a ? a.paused : null, aCt: a ? Math.round(a.currentTime || 0) : null };
-      });
+      }, 8000);
       if (info2 && info2.aPaused) {
-        await page.evaluate(async () => { try { const a = document.querySelector('audio[data-testid="live-player-audio"]'); if (a) await a.play(); } catch (e) {} }).catch(() => {});
+        await evalT(async () => { try { const a = document.querySelector('audio[data-testid="live-player-audio"]'); if (a) await a.play(); } catch (e) {} }, 5000);
         await page.waitForTimeout(600);
-        info2 = await page.evaluate(() => { const a = document.querySelector('audio[data-testid="live-player-audio"]'); return { aMuted: a ? a.muted : null, aPaused: a ? a.paused : null, aCt: a ? Math.round(a.currentTime || 0) : null }; });
+        info2 = await evalT(() => { const a = document.querySelector('audio[data-testid="live-player-audio"]'); return { aMuted: a ? a.muted : null, aPaused: a ? a.paused : null, aCt: a ? Math.round(a.currentTime || 0) : null }; }, 8000);
       }
       if (verbose || needClick) console.log('SOUND', JSON.stringify(info), '->', JSON.stringify(info2));
       const ok = info2 ? (info2.aMuted === false && info2.aPaused === false) : false;
@@ -461,15 +462,17 @@ async function cfLiveNow(uid) {
   let lastLog = 0, volChecks = 0, lastLiveConfirmedAt = Date.now(), silentStreak = 0, evalFails = 0;
   let lastCookieSync = 0;
   let partTimeLimited = false;
+  // 任何可能卡住的 await 都用 T() 包一层（2026-12-22 教训：2h 到点切段时主循环卡在某个 await，job 一直 in_progress）
+  const T = (p, ms, label) => Promise.race([Promise.resolve(p).catch((e) => { console.log('T err ' + label, e && e.message); return null; }), new Promise((res) => setTimeout(() => { console.log('T TIMEOUT ' + label + ' ' + ms + 'ms'); res(null); }, ms))]);
   const REOPEN_TOLERANCE_MS = 5 * 60 * 1000;
   const myIdAtStart = LIVE_ID;
 
   while (true) {
     await page.waitForTimeout(15000);
-    if (Date.now() - started > 30000 && (Date.now() - started) % 60000 < 16000) await ensureInRoom();
-    if (Date.now() - lastCookieSync > 60000) { lastCookieSync = Date.now(); await syncCookies(); }
+    if (Date.now() - started > 30000 && (Date.now() - started) % 60000 < 16000) await T(ensureInRoom(), 150000, 'ensureInRoom');
+    if (Date.now() - lastCookieSync > 60000) { lastCookieSync = Date.now(); await T(syncCookies(), 30000, 'syncCookies'); }
     // 声音掉了（被静音/重载后重置）就重新点喇叭
-    if (Date.now() - soundOkAt > 20000) await ensureSound(false);
+    if (Date.now() - soundOkAt > 20000) await T(ensureSound(false), 30000, 'ensureSound');
 
     let st = null;
     try {
