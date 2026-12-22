@@ -33,7 +33,7 @@
     }
     try {
       if (recorder && recorder.state !== 'inactive') { try { recorder.stop(); } catch (e) {} }
-      var opts = { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 192000 };
+      var opts = { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 320000 };
       try { recorder = new MediaRecorder(stream, opts); } catch (e1) { recorder = new MediaRecorder(stream); }
       currentStream = stream;
       recorder.ondataavailable = function (ev) {
