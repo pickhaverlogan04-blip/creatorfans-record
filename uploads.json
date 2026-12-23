@@ -12,5 +12,14 @@
     "msgId": 9,
     "liveId": "01a294bd-03aa-7e2d-b68b-33e64b988cdb",
     "at": "2026-12-21T17:33:17.001Z"
+  },
+  {
+    "uid": "01a29a2b",
+    "name": "こゆね",
+    "msgId": 10,
+    "liveId": "01a29a2b-0b94-7cf9-8a8b-e93b9128d525",
+    "part": 1,
+    "timeLimited": true,
+    "at": "2026-12-23T15:08:10.811Z"
   }
 ]
