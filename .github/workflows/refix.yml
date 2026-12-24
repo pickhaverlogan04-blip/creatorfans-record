@@ -1,0 +1,151 @@
+name: creatorfans-refix
+
+# 修复 2026-12-23 被裁坏的两段录像：从 Actions artifact 里取回原始录屏 + 原始分段，
+# 用正确的偏移重新裁剪/合成后重传 Telegram，并替换 uploads.json 里的旧消息记录。
+# 仅手动触发，平时不用。
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_id:
+        description: 'artifact id (Actions run artifacts)'
+        required: true
+      offset_ms:
+        description: '裁头偏移(ms)：第一个保留分段首个 chunk 时间 - 20s - videoStartedAt'
+        required: true
+      part:
+        description: 'part number'
+        default: '1'
+      old_msg_id:
+        description: '被替换的旧 TG 消息 id（留空则不删记录）'
+        default: ''
+      live_short:
+        default: '01a29a2b'
+      live_id:
+        default: '01a29a2b-0b94-7cf9-8a8b-e93b9128d525'
+      streamer_name:
+        default: 'こゆね'
+      title:
+        default: '【イベ参加中！】初見・初コメで…♡'
+      date_str:
+        default: '2026-12-23'
+
+jobs:
+  refix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装依赖
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg jq unzip
+
+      - name: 下载原始 artifact
+        env:
+          GH_PAT: ${{ secrets.GH_PAT }}
+          AID: ${{ inputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          curl -sL --max-time 1200 -H "Authorization: Bearer $GH_PAT" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/artifacts/$AID/zip" -o /tmp/art.zip
+          ls -la /tmp/art.zip
+          mkdir -p /tmp/art out
+          unzip -q -o /tmp/art.zip -d /tmp/art
+          if [ -f /tmp/art/screen.webm ]; then cp -r /tmp/art/. out/;
+          elif [ -f /tmp/art/out/screen.webm ]; then cp -r /tmp/art/out/. out/;
+          else echo "screen.webm not found in artifact"; find /tmp/art -maxdepth 3 | head -30; exit 1; fi
+          ls out | head -20; du -sh out
+
+      - name: 重新裁剪合并
+        env:
+          OFFSET_MS: ${{ inputs.offset_ms }}
+        run: |
+          set -euo pipefail
+          cd out
+          : > /tmp/seglist.txt
+          n=0
+          for d in $(ls -d segs/s* | sort -V); do
+            n=$((n+1))
+            cat "$d"/part_*.webm > /tmp/seg_$n.webm 2>/dev/null || true
+            ffmpeg -y -hide_banner -loglevel error -i /tmp/seg_$n.webm -vn -c:a flac -ar 48000 /tmp/seg_$n.flac || true
+            [ -s /tmp/seg_$n.flac ] || continue
+            MV=$(ffmpeg -hide_banner -i /tmp/seg_$n.flac -af volumedetect -f null - 2>&1 | grep -o 'mean_volume: [-0-9.]*' | head -1 | grep -o '[-0-9.]*$')
+            echo "segment $n mean_volume=$MV"
+            if [ -n "$MV" ] && awk -v v="$MV" 'BEGIN{exit !(v+0 > -80)}'; then echo "file '/tmp/seg_$n.flac'" >> /tmp/seglist.txt; fi
+          done
+          if [ ! -s /tmp/seglist.txt ]; then echo "no audible segments"; exit 1; fi
+          ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i /tmp/seglist.txt -vn -af "loudnorm=I=-16:LRA=11:TP=-1.5" -c:a aac -b:a 256k -ar 48000 /tmp/audio.m4a
+          OFFSET_S=$(awk -v ms="$OFFSET_MS" 'BEGIN{ printf "%.3f", ms/1000 }')
+          SD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 screen.webm)
+          AD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/audio.m4a)
+          echo "screen=${SD}s audio=${AD}s offset=${OFFSET_S}s"
+          VF=""
+          if [ -s crop.json ]; then
+            CX=$(jq -r '.x' crop.json); CY=$(jq -r '.y' crop.json); CW=$(jq -r '.w' crop.json); CH=$(jq -r '.h' crop.json)
+            CW=$((CW / 2 * 2)); CH=$((CH / 2 * 2))
+            VF="crop=$CW:$CH:$CX:$CY,scale=720:-2"
+            echo "crop filter: $VF"
+          fi
+          VFARG=""
+          [ -n "$VF" ] && VFARG="-vf $VF"
+          ffmpeg -y -hide_banner -loglevel error -ss "$OFFSET_S" -i screen.webm -i /tmp/audio.m4a -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a copy -shortest recording_with_chat.mp4
+          FD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 recording_with_chat.mp4)
+          echo "final=${FD}s"
+          echo "video meta: $(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 recording_with_chat.mp4)"
+
+      - name: 重传 Telegram
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT_ID }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          WHO: ${{ inputs.live_short }}
+          SNAME: ${{ inputs.streamer_name }}
+          TITLE: ${{ inputs.title }}
+          LIVE_ID: ${{ inputs.live_id }}
+          PART: ${{ inputs.part }}
+          DATE_STR: ${{ inputs.date_str }}
+          OLD_MSG_ID: ${{ inputs.old_msg_id }}
+        run: |
+          set -euo pipefail
+          FILE=out/recording_with_chat.mp4
+          if [ ! -s "$FILE" ]; then echo "no video"; exit 1; fi
+          SIZE=$(stat -c%s "$FILE"); echo "upload $FILE ($SIZE bytes)"
+          NAME="${SNAME:-$WHO}"
+          DUR=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$FILE" | cut -d. -f1); DUR=${DUR:-0}
+          DATE="${DATE_STR:-$(TZ=Asia/Shanghai date +%Y-%m-%d)}"
+          RAW_TITLE="${TITLE:-直播}"
+          TAG=$(printf '%s' "$NAME" | perl -CS -pe 's/[^\p{L}\p{N}_]//g' | head -c 40)
+          if [ -z "$TAG" ]; then TAG="${WHO:-live}"; fi
+          CAP="#${TAG} ${NAME} | ${RAW_TITLE} | ${DATE} P${PART}"
+          THUMB=/tmp/thumb.jpg
+          MID=$((DUR / 2))
+          ffmpeg -y -hide_banner -loglevel error -i "$FILE" -ss "$MID" -frames:v 1 -vf "scale=320:320:force_original_aspect_ratio=decrease" -q:v 3 "$THUMB" 2>&1 | head -3 || true
+          mkdir -p /tmp/tgdata && chmod 777 /tmp/tgdata
+          docker run -d --name tgapi -p 8081:8081 -v /tmp/tgdata:/var/lib/telegram-bot-api -e TELEGRAM_API_ID=2040 -e TELEGRAM_API_HASH=b18441a1ff607e10a989891a5462e627 aiogram/telegram-bot-api:latest --local
+          READY=0
+          for i in $(seq 1 40); do
+            if curl -s --max-time 3 -o /dev/null "http://127.0.0.1:8081/"; then READY=1; break; fi
+            sleep 2
+          done
+          if [ "$READY" != "1" ]; then echo "::error::bot api did not start"; docker logs tgapi | tail -20; exit 1; fi
+          W=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 "$FILE")
+          H=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$FILE")
+          echo "video meta: ${W}x${H} ${DUR}s"
+          THUMB_ARG=""
+          if [ -s "$THUMB" ]; then THUMB_ARG="-F thumbnail=@${THUMB}"; fi
+          SEND=$(curl -sf --max-time 2400 -X POST "http://127.0.0.1:8081/bot${TG_BOT_TOKEN}/sendVideo" -F "chat_id=${TG_CHAT}" -F "video=@${FILE}" -F "caption=${CAP}" $THUMB_ARG -F "duration=${DUR}" -F "width=${W:-720}" -F "height=${H:-1280}" -F "supports_streaming=true")
+          echo "$SEND" | jq -e '.ok == true' >/dev/null
+          echo "TELEGRAM UPLOAD OK size=$(echo "$SEND" | jq -r '.result.video.file_size')"
+          set +e
+          MSG_ID=$(echo "$SEND" | jq -r '.result.message_id' 2>/dev/null || echo "")
+          echo "tg message_id=$MSG_ID"
+          if [ -n "$MSG_ID" ] && [ "$MSG_ID" != "null" ] && [ -n "$GH_PAT" ]; then
+            OLD="$OLD_MSG_ID" node -e "const fs=require('fs');const [uid,name,msgId,liveId]=process.argv.slice(1);let a=[];try{a=JSON.parse(fs.readFileSync('uploads.json','utf8'))}catch(e){};if(!Array.isArray(a))a=[];const old=process.env.OLD||'';if(old)a=a.filter(x=>String(x.msgId)!==String(old));let tl=false;try{tl=!!JSON.parse(fs.readFileSync('out/part-info.json','utf8')).partTimeLimited}catch(e){};a.push({uid:uid||'',name:name||'',msgId:Number(msgId),liveId:liveId||'',part:Number(process.env.PART||1),timeLimited:tl,at:new Date().toISOString(),fixed:true});fs.writeFileSync('uploads.json',JSON.stringify(a.slice(-60),null,2))" "${WHO:-}" "${SNAME:-}" "$MSG_ID" "${LIVE_ID:-}"
+            if [ -f uploads.json ]; then
+              API="https://api.github.com/repos/$GITHUB_REPOSITORY/contents/uploads.json"
+              SHA=$(curl -s -H "Authorization: Bearer $GH_PAT" "$API" 2>/dev/null | jq -r '.sha // empty' 2>/dev/null || true)
+              B64=$(base64 -w0 uploads.json)
+              if [ -n "$SHA" ]; then jq -n --arg m "chore: refix upload msg $MSG_ID P${PART}" --arg c "$B64" --arg s "$SHA" '{message:$m,content:$c,sha:$s}' > /tmp/body.json; else jq -n --arg m "chore: refix upload msg $MSG_ID" --arg c "$B64" '{message:$m,content:$c}' > /tmp/body.json; fi
+              curl -sf --max-time 30 -X PUT "$API" -H "Authorization: Bearer $GH_PAT" -H "Accept: application/vnd.github+json" -H "Content-Type: application/json" -d @/tmp/body.json >/dev/null && echo "uploads.json updated" || echo "::warning::uploads.json update failed"
+            fi
+          fi
+          set -e
