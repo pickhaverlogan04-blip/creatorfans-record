@@ -232,16 +232,17 @@ jobs:
             fi
           fi
           if [ -n "$AUDIO" ] && [ -s out/screen.webm ]; then
-            OFFSET_MS=-1
+            OFFSET_MS=0
             # 页面录音：用 record.js 记的「第一个保留分段的首个 chunk 时间 - 20s(分片时长) - videoStartedAt」当裁头偏移；
             # 不能用页面 __recState.firstTrackAt（重载会重置成最后一页的时间，2026-12-23 因此把 2h 裁成 30 分钟）
             if [ "$AUDIO" = "out/recording.m4a" ] && [ -s out/seg-times.json ] && [ -s /tmp/firstkept.txt ]; then
-              OFFSET_MS=$(node -e "try{const t=JSON.parse(require('fs').readFileSync('out/seg-times.json','utf8'));const fk=require('fs').readFileSync('/tmp/firstkept.txt','utf8').trim();const ms=t.segs&&t.segs['s'+fk];if(ms&&t.videoStartedAt)console.log(Math.max(0,Math.round(ms-20000-t.videoStartedAt)));else console.log(-1)}catch(e){console.log(-1)}")
+              OFFSET_MS=$(node -e "try{const t=JSON.parse(require('fs').readFileSync('out/seg-times.json','utf8'));const fk=require('fs').readFileSync('/tmp/firstkept.txt','utf8').trim();const ms=t.segs&&t.segs[String(fk)];if(ms&&t.videoStartedAt)console.log(Math.max(0,Math.round(ms-20000-t.videoStartedAt)));else console.log(-1)}catch(e){console.log(-1)}")
               echo "offset from seg-times: ${OFFSET_MS}ms (first kept seg s$(cat /tmp/firstkept.txt))"
-            fi
-            if [ "$OFFSET_MS" -lt 0 ] 2>/dev/null || [ -z "$OFFSET_MS" ]; then
-              OFFSET_MS=0
-              if [ -s out/audio_offset.txt ]; then OFFSET_MS=$(cat out/audio_offset.txt); fi
+              if [ -z "$OFFSET_MS" ] || [ "$OFFSET_MS" -lt 0 ]; then OFFSET_MS=0; fi
+              echo "seg-times: $(head -c 300 out/seg-times.json)"
+            elif [ -s out/audio_offset.txt ]; then
+              # 旧版本没有 seg-times.json 才退回（重载后会重置，不可靠）
+              OFFSET_MS=$(cat out/audio_offset.txt)
             fi
             SD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/screen.webm 2>/dev/null | head -1)
             OFFSET_S=$(awk -v ms="$OFFSET_MS" -v sd="$SD" 'BEGIN{ if (ms+0 > 0) printf "%.3f", ms/1000; else printf "0" }')
