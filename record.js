@@ -247,6 +247,7 @@ async function cfLiveNow(uid) {
   page.on('console', (m) => { if (m.type() === 'error') console.log('PAGE_ERR', String(m.text() || '').slice(0, 200)); });
   let segIndex = 1;
   let count = 0;
+  const segFirstChunkAt = {}; // 每个分段第一个 chunk 落盘时间（Date.now）——重载后页面 __recState 会重置，不能再用它当全片起点
   await page.exposeFunction('__deliverChunk', (b64, idx) => {
     try {
       const buf = Buffer.from(b64, 'base64');
@@ -254,6 +255,7 @@ async function cfLiveNow(uid) {
       fs.mkdirSync(dir, { recursive: true });
       const name = `part_${String(idx).padStart(4, '0')}.webm`;
       fs.writeFileSync(path.join(dir, name), buf);
+      if (!segFirstChunkAt[segIndex]) { segFirstChunkAt[segIndex] = Date.now(); console.log('SEG_START s' + segIndex + ' at ' + segFirstChunkAt[segIndex]); }
       count++;
       if (idx <= 3 || idx % 10 === 0) console.log(`chunk s${segIndex} #${idx} saved ${buf.length} bytes`);
     } catch (e) { console.log('save chunk error', e.message); }
@@ -600,6 +602,7 @@ async function cfLiveNow(uid) {
     const RENDER_BUFFER_MS = 3000;
     const offsetMs = firstTrackAt > 0 ? Math.max(0, firstTrackAt - videoStartedAt + RENDER_BUFFER_MS) : 0;
     fs.writeFileSync(path.join(OUT, 'audio_offset.txt'), String(offsetMs), 'utf8');
+  try { fs.writeFileSync(path.join(OUT, 'seg-times.json'), JSON.stringify({ videoStartedAt, segs: segFirstChunkAt }), 'utf8'); } catch (e) {}
     console.log('blank head ms =', offsetMs, '(videoStartedAt=' + videoStartedAt + ', firstTrackAt=' + firstTrackAt + ')');
   } catch (e) { console.log('offset write err', e.message); }
   await withTimeout(browser.close(), 20000, 'browser.close');
