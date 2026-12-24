@@ -206,6 +206,7 @@ jobs:
                   echo "segment $n audio mean_volume=$MV"
                   if [ -n "$MV" ] && awk -v v="$MV" 'BEGIN{exit !(v+0 > -80)}'; then
                     echo "file '/tmp/seg_$n.flac'" >> /tmp/seglist.txt
+                    if [ ! -s /tmp/firstkept.txt ]; then echo "$n" > /tmp/firstkept.txt; fi
                   fi
                 fi
               fi
@@ -231,9 +232,21 @@ jobs:
             fi
           fi
           if [ -n "$AUDIO" ] && [ -s out/screen.webm ]; then
-            OFFSET_MS=0
-            if [ -s out/audio_offset.txt ]; then OFFSET_MS=$(cat out/audio_offset.txt); fi
-            OFFSET_S=$(awk -v ms="$OFFSET_MS" 'BEGIN{ if (ms+0 > 0) printf "%.3f", ms/1000; else printf "0" }')
+            OFFSET_MS=-1
+            # 页面录音：用 record.js 记的「第一个保留分段的首个 chunk 时间 - 20s(分片时长) - videoStartedAt」当裁头偏移；
+            # 不能用页面 __recState.firstTrackAt（重载会重置成最后一页的时间，2026-12-23 因此把 2h 裁成 30 分钟）
+            if [ "$AUDIO" = "out/recording.m4a" ] && [ -s out/seg-times.json ] && [ -s /tmp/firstkept.txt ]; then
+              OFFSET_MS=$(node -e "try{const t=JSON.parse(require('fs').readFileSync('out/seg-times.json','utf8'));const fk=require('fs').readFileSync('/tmp/firstkept.txt','utf8').trim();const ms=t.segs&&t.segs['s'+fk];if(ms&&t.videoStartedAt)console.log(Math.max(0,Math.round(ms-20000-t.videoStartedAt)));else console.log(-1)}catch(e){console.log(-1)}")
+              echo "offset from seg-times: ${OFFSET_MS}ms (first kept seg s$(cat /tmp/firstkept.txt))"
+            fi
+            if [ "$OFFSET_MS" -lt 0 ] 2>/dev/null || [ -z "$OFFSET_MS" ]; then
+              OFFSET_MS=0
+              if [ -s out/audio_offset.txt ]; then OFFSET_MS=$(cat out/audio_offset.txt); fi
+            fi
+            SD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/screen.webm 2>/dev/null | head -1)
+            OFFSET_S=$(awk -v ms="$OFFSET_MS" -v sd="$SD" 'BEGIN{ if (ms+0 > 0) printf "%.3f", ms/1000; else printf "0" }')
+            # 保险：裁头偏移不能超过画面总时长（超了说明偏移算错）
+            if [ -n "$SD" ]; then OFFSET_S=$(awk -v o="$OFFSET_S" -v sd="$SD" 'BEGIN{ if (o+0 > sd-30) printf "%.3f", (sd-30>0?sd-30:0); else printf "%.3f", o }'); fi
             if [ "$OFFSET_MS" -gt 0 ] && [ -s out/screen.webm ]; then
               PROBE_START=$(awk -v ms="$OFFSET_MS" 'BEGIN{ printf "%.2f", ms/1000 }')
               LUMI=$(ffmpeg -hide_banner -ss "$PROBE_START" -i out/screen.webm -t 120 -vf "fps=2,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - 2>/dev/null | grep -o 'YAVG=[0-9.]*' | cut -d= -f2 | head -300)
@@ -268,6 +281,7 @@ jobs:
             [ -n "$VF" ] && VFARG="-vf $VF"
             echo "merge: trim ${OFFSET_S}s of head"
             ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 $VFARG -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a copy -shortest "out/recording_with_chat.mp4" || true
+            FD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 out/recording_with_chat.mp4 2>/dev/null | head -1); echo "final duration: ${FD}s (screen.webm ${SD}s, offset ${OFFSET_S}s)"
             if [ ! -s out/recording_with_chat.mp4 ] && [ -n "$VF" ]; then
               echo "retry merge without crop"
               ffmpeg -y -ss "$OFFSET_S" -i out/screen.webm -i "$AUDIO" -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 26 -pix_fmt yuv420p -c:a copy -shortest "out/recording_with_chat.mp4" || true
