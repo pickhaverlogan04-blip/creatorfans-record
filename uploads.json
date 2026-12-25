@@ -45,10 +45,11 @@
   {
     "uid": "01a2a40e",
     "name": "こゆね",
-    "msgId": 16,
+    "msgId": 17,
     "liveId": "01a2a40e-06b6-7453-aabd-a76dc0125b1d",
     "part": 2,
     "timeLimited": false,
-    "at": "2026-12-24T17:08:15.024Z"
+    "at": "2026-12-25T05:45:42.521Z",
+    "fixed": true
   }
 ]
