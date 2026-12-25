@@ -70,5 +70,14 @@
     "part": 2,
     "timeLimited": false,
     "at": "2026-12-25T13:44:38.333Z"
+  },
+  {
+    "uid": "01a2ae13",
+    "name": "めるちゃん！",
+    "msgId": 20,
+    "liveId": "01a2ae13-6de2-72a0-84ff-bae837aaf239",
+    "part": 1,
+    "timeLimited": false,
+    "at": "2026-12-25T18:18:55.593Z"
   }
 ]
