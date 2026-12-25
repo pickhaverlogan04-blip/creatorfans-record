@@ -52,5 +52,14 @@
     "timeLimited": false,
     "at": "2026-12-25T05:45:42.521Z",
     "fixed": true
+  },
+  {
+    "uid": "01a2a584",
+    "name": "めるちゃん！",
+    "msgId": 18,
+    "liveId": "01a2a584-4fd3-7c20-ace2-48dd9d3c54f0",
+    "part": 1,
+    "timeLimited": true,
+    "at": "2026-12-25T13:14:50.676Z"
   }
 ]
