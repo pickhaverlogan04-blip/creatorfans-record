@@ -73,7 +73,7 @@ jobs:
             if [ -n "$MV" ] && awk -v v="$MV" 'BEGIN{exit !(v+0 > -80)}'; then echo "file '/tmp/seg_$n.flac'" >> /tmp/seglist.txt; fi
           done
           if [ ! -s /tmp/seglist.txt ]; then echo "no audible segments"; exit 1; fi
-          ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i /tmp/seglist.txt -vn -af "loudnorm=I=-16:LRA=11:TP=-1.5" -c:a aac -b:a 256k -ar 48000 /tmp/audio.m4a
+          ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i /tmp/seglist.txt -vn -c:a aac -b:a 256k -ar 48000 /tmp/audio.m4a
           OFFSET_S=$(awk -v ms="$OFFSET_MS" 'BEGIN{ printf "%.3f", ms/1000 }')
           SD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 screen.webm)
           AD=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/audio.m4a)
