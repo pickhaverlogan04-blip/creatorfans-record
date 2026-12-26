@@ -83,6 +83,15 @@
   {
     "uid": "01a2ad0e",
     "name": "こゆね",
+    "msgId": 22,
+    "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
+    "part": 1,
+    "timeLimited": true,
+    "at": "2026-12-26T15:23:43.290Z"
+  },
+  {
+    "uid": "01a2ad0e",
+    "name": "こゆね",
     "msgId": 25,
     "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
     "part": 2,
@@ -90,13 +99,13 @@
     "at": "2026-12-26T16:34:46.747Z"
   },
   {
-    "uid": "01a2ad0e",
-    "name": "こゆね",
-    "msgId": 28,
-    "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
+    "uid": "01a2a582",
+    "name": "めるちゃん！",
+    "msgId": 29,
+    "liveId": "01a2a582-9f3b-7c2b-a783-b79ba2a694fc",
     "part": 1,
     "timeLimited": true,
-    "at": "2026-12-26T18:49:05.107Z",
+    "at": "2026-12-26T18:51:37.477Z",
     "fixed": true
   }
 ]
