@@ -212,8 +212,8 @@ jobs:
               fi
             done
             if [ -s /tmp/seglist.txt ]; then
-              echo "loudnorm + AAC 256k once (from lossless flac segments)"
-              ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i /tmp/seglist.txt -vn -af "loudnorm=I=-16:LRA=11:TP=-1.5" -c:a aac -b:a 256k -ar 48000 out/recording.m4a || true
+              echo "AAC 256k once (from lossless flac segments, no loudnorm)"
+              ffmpeg -y -hide_banner -loglevel error -f concat -safe 0 -i /tmp/seglist.txt -vn -c:a aac -b:a 256k -ar 48000 out/recording.m4a || true
               if [ -s out/recording.m4a ]; then
                 MV=$(measure out/recording.m4a)
                 echo "page audio mean_volume=$MV"
@@ -224,7 +224,7 @@ jobs:
           # 2) 页面录音无效时用系统录音兜底
           if [ -z "$AUDIO" ] && [ -s out/audio.pcm ]; then
             echo "convert system capture (parec)"
-            ffmpeg -y -hide_banner -loglevel error -f s16le -ar 48000 -ac 2 -i out/audio.pcm -af "loudnorm=I=-16:LRA=11:TP=-1.5" -c:a aac -b:a 256k -ar 48000 "out/system.m4a" || true
+            ffmpeg -y -hide_banner -loglevel error -f s16le -ar 48000 -ac 2 -i out/audio.pcm -c:a aac -b:a 256k -ar 48000 "out/system.m4a" || true
             if [ -s out/system.m4a ]; then
               MV=$(measure out/system.m4a)
               echo "system audio mean_volume=$MV"
