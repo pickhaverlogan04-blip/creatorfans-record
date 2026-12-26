@@ -83,20 +83,20 @@
   {
     "uid": "01a2ad0e",
     "name": "こゆね",
-    "msgId": 22,
+    "msgId": 25,
     "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
-    "part": 1,
-    "timeLimited": true,
-    "at": "2026-12-26T15:23:43.290Z"
+    "part": 2,
+    "timeLimited": false,
+    "at": "2026-12-26T16:34:46.747Z"
   },
   {
     "uid": "01a2ad0e",
     "name": "こゆね",
-    "msgId": 27,
+    "msgId": 28,
     "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
-    "part": 2,
-    "timeLimited": false,
-    "at": "2026-12-26T18:41:42.422Z",
+    "part": 1,
+    "timeLimited": true,
+    "at": "2026-12-26T18:49:05.107Z",
     "fixed": true
   }
 ]
