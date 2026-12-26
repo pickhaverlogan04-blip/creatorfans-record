@@ -79,5 +79,14 @@
     "part": 1,
     "timeLimited": false,
     "at": "2026-12-25T18:18:55.593Z"
+  },
+  {
+    "uid": "01a2ad0e",
+    "name": "こゆね",
+    "msgId": 22,
+    "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
+    "part": 1,
+    "timeLimited": true,
+    "at": "2026-12-26T15:23:43.290Z"
   }
 ]
