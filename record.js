@@ -267,7 +267,7 @@ async function cfLiveNow(uid) {
   // 预热：还没开播就先等（最多 5 分钟），开播后再进页面
   if (PREWARM) {
     let waited = 0;
-    while (waited < 300000) {
+    while (waited < 900000) {
       const s = await cfSlot(LIVE_ID);
       if (s && s.status === 'live') break;
       await page.waitForTimeout(5000);
