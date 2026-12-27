@@ -535,7 +535,21 @@ async function cfLiveNow(uid) {
     }
 
     if (MAX_SEC > 0 && Date.now() - started > MAX_SEC * 1000) { console.log('max duration reached'); break; }
-    if (PART_SEC > 0 && Date.now() - started > PART_SEC * 1000) { console.log('part time limit reached, part=' + PART); partTimeLimited = true; break; }
+    if (PART_SEC > 0 && Date.now() - started > PART_SEC * 1000) {
+      console.log('part time limit reached, part=' + PART);
+      partTimeLimited = true;
+      // 立刻派发下一段：不等 P1 合成/上传完（watchdog 要等 success 才派 P2，会断档十几分钟）
+      try {
+        const repo = process.env.GITHUB_REPOSITORY || 'pickhaverlogan04-blip/creatorfans-record';
+        const token = process.env.GH_PAT || '';
+        if (token) {
+          const body = { ref: 'main', inputs: { live_id: LIVE_ID, live_short: String(LIVE_ID).slice(0, 8), streamer_uid: process.env.STREAMER_UID || '', streamer_name: process.env.STREAMER_NAME || '', prewarm: '', skip_upload: '0', max_sec: '0', part: String(PART + 1) } };
+          const r = await fetch('https://api.github.com/repos/' + repo + '/actions/workflows/record.yml/dispatches', { method: 'POST', headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(15000) });
+          console.log('NEXT_PART dispatch -> part', PART + 1, r.status);
+        } else console.log('NEXT_PART skip (no GH_PAT)');
+      } catch (e) { console.log('NEXT_PART dispatch err', e.message); }
+      break;
+    }
     if (Date.now() - started > 5.4 * 3600 * 1000) { console.log('time guard'); break; }
 
     if (evalFails === 0 && Date.now() - started > 60000) {
