@@ -81,22 +81,34 @@
     "at": "2026-12-25T18:18:55.593Z"
   },
   {
-    "uid": "01a2ad0e",
-    "name": "こゆね",
-    "msgId": 22,
-    "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
-    "part": 1,
-    "timeLimited": true,
-    "at": "2026-12-26T15:23:43.290Z"
+    "uid": "01a2a582",
+    "name": "めるちゃん！",
+    "msgId": 26,
+    "liveId": "01a2a582-9f3b-7c2b-a783-b79ba2a694fc",
+    "part": 2,
+    "timeLimited": false,
+    "at": "2026-12-26T18:38:48.782Z",
+    "fixed": true
   },
   {
     "uid": "01a2ad0e",
     "name": "こゆね",
-    "msgId": 25,
+    "msgId": 27,
     "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
     "part": 2,
     "timeLimited": false,
-    "at": "2026-12-26T16:34:46.747Z"
+    "at": "2026-12-26T18:41:42.285Z",
+    "fixed": true
+  },
+  {
+    "uid": "01a2ad0e",
+    "name": "こゆね",
+    "msgId": 28,
+    "liveId": "01a2ad0e-9738-7591-9241-e52af943ad40",
+    "part": 1,
+    "timeLimited": true,
+    "at": "2026-12-26T18:49:03.449Z",
+    "fixed": true
   },
   {
     "uid": "01a2a582",
@@ -105,7 +117,7 @@
     "liveId": "01a2a582-9f3b-7c2b-a783-b79ba2a694fc",
     "part": 1,
     "timeLimited": true,
-    "at": "2026-12-26T18:51:37.477Z",
+    "at": "2026-12-26T18:51:35.773Z",
     "fixed": true
   }
 ]
